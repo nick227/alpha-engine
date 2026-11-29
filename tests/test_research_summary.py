@@ -137,3 +137,19 @@ def test_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with TestClient(app) as c:
         body = c.get("/api/console/summary").json()
     assert body["section"] == "summary" and body["summary_contract"] == "alpha-engine-summary/v1"
+
+
+def test_strongest_experimental_results_are_always_visible_with_limitations(tmp_path: Path) -> None:
+    conn = _conn(tmp_path)
+    for i in range(40):  # strong historical edge: 90% hits vs an 80% always-up base, never validated
+        _pred(conn, f"b{i}", mode="backtest", tenant="backfill", direction="up", ret=0.01 if i % 5 else -0.01,
+              correct=int(i % 10 != 0))
+    for i in range(10):  # too few rows to rank
+        _pred(conn, f"t{i}", mode="backtest", tenant="backfill", direction="up", ret=0.01, correct=1, strategy="tiny")
+    out = S.build_summary(conn)
+    assert out["headline"]["status"] == "no_verified_result"  # qualification unchanged
+    top = out["strongest_experimental"]
+    assert [t["label"] for t in top] == ["s1 7d"]
+    assert top[0]["edge_vs_baseline"] == pytest.approx(0.9 - 0.8) and top[0]["verified"] is False
+    assert any("historical simulation" in l for l in top[0]["limitations"])
+    assert any("not validated" in l for l in top[0]["limitations"])
