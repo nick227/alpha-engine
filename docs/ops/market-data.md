@@ -125,3 +125,34 @@ model per horizon, age vs gate, and model-feature coverage per ticker with the s
 Measured 2026-11-29 on refreshed data (live universe): **7d** — 19/19 model features for 10/10
 tickers (was 0 while features read the removed `ml_train` bars), blocked only by expiry (230 days
 vs 30); **1d** — 14/19 (five `opt_*` option features have no feed on Railway), and expired.
+
+## ML retraining and validation (`app.ml.research_lab`, local only)
+
+The lab runs against a dedicated local warehouse (`~/alpha-research/warehouse/ml.db`); it refuses
+`ALPHA_DB_PATH` and any `/data/...` path. Steps:
+
+1. `prepare` — re-downloads full daily history (2016→today) for the training universe
+   (`config/ml_research.yaml`, the 35 large caps behind the retained models) and every factor
+   input symbol in one pass (one split/dividend adjustment basis), plus FRED into `macro_series`.
+2. `train` — learning rows for trading sessions only, built with the strict production
+   FeatureBuilder (training features = serving features); walk-forward 180/30/30-day folds, each
+   trained with a purge (no training label overlaps validation) and benchmarked on its own
+   following window after an embargo of one horizon, scored with exactly `MLPredictor`'s
+   preprocessing. Every fold's model is benchmarked, gate passed or not (no selection).
+3. `validate` — the newest model is deployable only if: it passed its training gate; the last
+   12 folds give ≥ 300 out-of-sample rows; the pooled hit-rate Wilson 95% lower bound beats both
+   50% and the always-up rate of the same windows; mean fold IC > 0 with ≥ 60% of folds positive;
+   all features are computable in production; and it is inside the 30-day expiry.
+4. `export` — writes a bundle (model row + validation report + SHA-256) only when deployable.
+5. `import-bundle` (production, needs approval) — re-verifies digest, every check, the training
+   gate, tenant, expiry and feature families itself; inserts one new `ml_models` row; never edits
+   or deletes existing models; `--dry-run` reports `would_import`.
+
+Training-code fixes behind flags used by the lab (legacy callers unchanged): `build_dataset`
+`sessions_only` (calendar-day rows repeated Friday's features over weekends) and `strict_features`;
+`train_model(purge_days=…)`. Known legacy defect the lab avoids: walk-forward rows first created as
+a fold's `test` split were excluded from every later fold's training (`split = 'train'` filter).
+The retained production models report `baseline_accuracy = 0.0`: they predate the current gate.
+
+ML forward predictions are evaluated on their training target (`target: excess_vs_spy`): a hit
+means the direction of the return in excess of SPY, and the baseline is always-up on excess.

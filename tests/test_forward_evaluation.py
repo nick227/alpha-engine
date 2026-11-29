@@ -191,3 +191,23 @@ def test_run_records_status(tmp_path: Path) -> None:
     rec = E.run(str(tmp_path / "alpha.db"))
     assert rec["state"] == "succeeded" and rec["consensus"]["consensus_rows"] == 0
     assert E.read_status(str(tmp_path / "alpha.db"))["run_id"] == rec["run_id"]
+
+
+def test_ml_predictions_are_scored_on_excess_over_spy(tmp_path: Path) -> None:
+    aaa, spy = [100.0] * 60, [100.0] * 60
+    i = DAYS.index(date(2026, 10, 2))
+    aaa[i + 2], spy[i + 2] = 102.0, 105.0  # AAA rises 2% but lags SPY's 5%
+    conn = _db(tmp_path, {"AAA": aaa, "SPY": spy})
+    _pred(conn, "abs", ticker="AAA", published="2026-10-02T22:40:00+00:00", direction="up")
+    snap = {"source": PRED_SOURCE, "horizon_sessions": 1, "feature_session": "2026-10-02", "target": "excess_vs_spy"}
+    conn.execute("INSERT INTO predictions (id, tenant_id, strategy_id, scored_event_id, ticker, timestamp, prediction, "
+                 "confidence, horizon, entry_price, mode, feature_snapshot_json, run_id) VALUES ('ml', 'default', "
+                 "'ml-factor-v1', 'e', 'AAA', '2026-10-02T22:40:00+00:00', 'up', 0.6, '1d', 1, 'forward', ?, 'r')",
+                 (json.dumps(snap),))
+    E.evaluate_predictions(conn, E._Closes(conn), now="n")
+    got = dict((r[0], (r[1], r[2])) for r in conn.execute(
+        "SELECT prediction_id, direction_correct, return_pct FROM prediction_outcomes"))
+    assert got["abs"] == (1, pytest.approx(0.02))
+    assert got["ml"] == (0, pytest.approx(-0.03))
+    perf = {p["strategy_id"]: p for p in E.compute_performance(conn, E._Closes(conn), now="n")}
+    assert perf["ml-factor-v1"]["baseline_hit_rate"] == 0.0  # always-up on excess: AAA lagged

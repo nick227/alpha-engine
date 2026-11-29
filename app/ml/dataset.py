@@ -42,6 +42,10 @@ def build_dataset(
     split: str = "train",
     factors_path: str = "config/factors.yaml",
     force_rebuild: bool = False,
+    *,
+    sessions_only: bool = False,
+    strict_features: bool = False,
+    fred_source: str = "auto",
 ) -> int:
     """
     Build and persist training rows for every (symbol, date, horizon) combination.
@@ -50,6 +54,10 @@ def build_dataset(
     skipped so repeated calls are safe.
 
     Returns the number of new rows inserted.
+
+    sessions_only: skip weekend dates (calendar-day rows repeat Friday's features and inflate
+    the sample). strict_features: build features with the production-inference FeatureBuilder
+    settings (one bar per session, stale values missing) so training matches serving.
     """
     db_path = Path(db_path)
     conn = sqlite3.connect(str(db_path))
@@ -80,6 +88,8 @@ def build_dataset(
         dumps_root=dumps_root,
         tenant_id=tenant_id,
         factors_path=factors_path,
+        strict=strict_features,
+        fred_source=fred_source,
     )
 
     # Bulk-load price bars for all needed symbols into memory.
@@ -107,6 +117,9 @@ def build_dataset(
 
     try:
         while current <= end:
+            if sessions_only and current.weekday() >= 5:
+                current += timedelta(days=1)
+                continue
             for symbol in symbols:
                 for horizon in horizons:
                     h_days = HORIZON_DAYS.get(horizon)
