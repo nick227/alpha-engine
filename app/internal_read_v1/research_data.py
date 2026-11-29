@@ -125,10 +125,20 @@ CATALOG: tuple[TableSpec, ...] = (
               evidence_sql="'reference'"),
     TableSpec("consensus_signals", "consensus", "Cross-strategy consensus per ticker.",
               "created_at", ("created_at", "id"), filters=("tenant_id", "ticker", "horizon", "regime", "run_id"),
-              heavy_columns=("strategies_json", "weights_json", "trust_json")),
+              heavy_columns=("strategies_json", "weights_json", "trust_json"),
+              evidence_sql="CASE WHEN idempotency_key LIKE 'daily_consensus/v1:%' THEN 'forward' ELSE 'unclassified' END",
+              evidence_columns=("idempotency_key",),
+              evidence_basis="forward when written by daily_consensus/v1 (validated strategies only)"),
     TableSpec("ranking_snapshots", "consensus", "Ticker ranking snapshots.",
               "timestamp", ("timestamp", "id"), filters=("tenant_id", "ticker", "regime"),
-              heavy_columns=("attribution_json",)),
+              heavy_columns=("attribution_json",),
+              evidence_sql="CASE WHEN id LIKE 'daily_consensus/v1:%' THEN 'forward' ELSE 'unclassified' END",
+              evidence_columns=("id",), evidence_basis="forward when written by daily_consensus/v1"),
+    TableSpec("strategy_forward_performance", "evaluation",
+              "Forward hit rate (Wilson 95%), naive baseline, signed and excess return, validated-edge flag.",
+              "computed_at", ("computed_at", "strategy_id", "horizon", "tenant_id"),
+              filters=("tenant_id", "strategy_id", "horizon", "family", "validated_edge"),
+              evidence_sql="'evaluation'"),
     TableSpec("house_recommendations", "consensus", "Current house recommendations per mode.",
               "as_of", ("as_of", "mode", "ticker", "tenant_id"), filters=("tenant_id", "mode", "ticker", "action"),
               heavy_columns=("thesis_json", "avoid_if_json", "source_json")),
@@ -405,6 +415,9 @@ def build_process_status(conn: sqlite3.Connection | None, *, path: str | None = 
     from app.engine import daily_predictions
 
     out["predictions"] = daily_predictions.read_status(p)
+    from app.engine import forward_evaluation
+
+    out["evaluation"] = forward_evaluation.read_status(p)
     out["pipeline"] = pipeline_control.summary(p)
     cutover = _read_json(data_dir / ".cutover_state.json")
     out["compact_cutover"] = (

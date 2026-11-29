@@ -82,3 +82,25 @@ a magnitude.
 Dry run (2026-11-27 session, 140 active tickers, 7 s, 330 MB RSS): 100 predictions —
 relative strength 91, Bollinger 2 per horizon, RSI 1 per horizon, breakout 0, vol-crush 0;
 mean-reversion rows were gated for 65 tickers in strong trends (ADX ≥ 25).
+
+## Forward evaluation and consensus (`app.engine.forward_evaluation`)
+
+Outcomes for `daily_technical/v1` predictions: entry is the first stored session strictly after
+the publication date (publication is after the close, so the entry price never predates the
+prediction), exit the h-th session after entry. `prediction_outcomes` rows carry the
+direction-signed return (`return_pct`), the raw move (`actual_return`), excess over SPY across the
+same entry/exit dates (`residual_alpha`), directional run-up/drawdown and `idempotency_key =
+forward_eval/v1:<prediction id>`. A window with a one-day move beyond ±40% is quarantined
+(`suspect_price_discontinuity`) and never scored. Legacy outcome rows are not touched.
+
+`strategy_forward_performance` (per strategy × horizon; discovery strategies as
+`discovery:<type>` × `<h>s`, long-only, from autonomous candidates): n, hit rate with Wilson 95%
+interval, the naive "always up" hit rate over the same windows, mean signed and excess return.
+**Validated edge** = n ≥ 30 and Wilson lower bound > baseline and mean excess > 0.
+
+Consensus (`consensus_signals`, `daily_consensus/v1:<ticker>:<horizon>:<session>`) and 7d rankings
+(`ranking_snapshots`) for the latest feature session use validated strategies only, weighted by
+(Wilson lower bound − baseline). Until a strategy validates, nothing is written. House
+recommendations are rebuilt on read from rankings/consensus and stay behind
+`recommendation_quality`, which also requires a successful legacy `prediction_jobs` run_queue;
+this module does not satisfy or bypass that gate.
