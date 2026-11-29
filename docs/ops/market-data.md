@@ -196,3 +196,23 @@ closes; consensus/rankings stay empty until a strategy validates; recommendation
 4. Keep `ALPHA_PIPELINE_ENABLED=false` — the legacy pipeline is not part of this lifecycle.
 5. After the next 22:00 UTC cycle: `--verify` exits 0; `/api/research-data/lifecycle` shows the
    session complete; `/api/research-data/freshness` ok.
+
+## Recommendation qualification (`recommendation_quality`)
+
+Research publication and recommendation qualification are separate. Every prediction, discovery
+candidate and outcome is published and inspectable (research-data, research console, Tasks API)
+with its `evidence_kind`, whether or not its strategy qualifies. Only qualification gates
+recommendations:
+
+- **Lifecycle completion replaces the legacy `prediction_jobs` run_queue record.** Reasons:
+  `LIFECYCLE_UNAVAILABLE` (no `research_runs`), `LIFECYCLE_INCOMPLETE` (the latest session with a
+  successful evaluation does not have all four stages succeeded), `LIFECYCLE_BEHIND_MARKET` (a newer
+  market session exists), `LIFECYCLE_RUN_MISMATCH` (the scored prediction run is not the one the
+  lifecycle's predictions stage produced), `LIFECYCLE_STALE` (evaluation finished > 72 h ago).
+- **Statistical validation is explicit per symbol:** consensus and ranking rows qualify only when
+  written by `daily_consensus/v1` — i.e. from strategies with validated forward edge (n ≥ 30, Wilson
+  95% lower bound above the always-up baseline, positive excess return). Otherwise
+  `SYMBOL_CONSENSUS_NOT_VALIDATED` / `SYMBOL_RANKING_NOT_VALIDATED`.
+- Unchanged: universe and price-coverage checks, fresh and HEALTHY latest 1d prediction run, per-symbol
+  fresh price/prediction/ranking/consensus, run match, reference quote. Passing implies no probability
+  and approves no execution; nothing here touches trading or broker paths.
