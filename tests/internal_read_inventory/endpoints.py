@@ -386,6 +386,16 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
         "allowed",
         "high",
     ),
+    EndpointSpec("api_console_foundation", "GET", "/api/console/foundation", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_market", "GET", "/api/console/market", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_discovery", "GET", "/api/console/discovery", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_events", "GET", "/api/console/events", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_predictions", "GET", "/api/console/predictions", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_strategies", "GET", "/api/console/strategies", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_consensus", "GET", "/api/console/consensus", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_ml", "GET", "/api/console/ml", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_tasks", "GET", "/api/console/tasks", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_task", "GET", "/api/console/tasks/{task_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
 )
 
 
