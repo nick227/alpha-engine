@@ -9,6 +9,7 @@ Read-only JSON for the TradeLoom `/alpha-engine` console. TradeLoom calls these 
 | Method | Path |
 |---|---|
 | GET | `/api/console/brief` |
+| GET | `/api/console/summary` | consolidated summary — contract `alpha-engine-summary/v1`, see `alpha-engine-summary-v1.md` |
 | GET | `/api/console/foundation` |
 | GET | `/api/console/market` |
 | GET | `/api/console/discovery` |
