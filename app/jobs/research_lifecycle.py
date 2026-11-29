@@ -112,6 +112,21 @@ STAGES: tuple[Stage, ...] = (
 STAGE_NAMES = tuple(s.name for s in STAGES)
 
 
+def stage_status(stage: str, db: str) -> dict[str, Any] | None:
+    """The status file a stage already writes for its latest run (no separate task log)."""
+    if stage == "market_data":
+        from app.jobs.market_data import read_status
+    elif stage == "discovery":
+        from app.discovery.autonomous import read_status
+    elif stage == "predictions":
+        from app.engine.daily_predictions import read_status
+    elif stage == "evaluation":
+        from app.engine.forward_evaluation import read_status
+    else:
+        return None
+    return read_status(db)
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(DDL)
 

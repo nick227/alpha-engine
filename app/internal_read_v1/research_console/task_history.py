@@ -14,7 +14,38 @@ from app.internal_read_v1.research_console.common import (
     page_dict,
     paged,
 )
-from app.internal_read_v1.research_console.tasks import LIFECYCLE, LOOPS, _db_file, _public, catalog
+from app.internal_read_v1.research_console.tasks import INFRA, LIFECYCLE, LOOPS, _db_file, _public, catalog
+
+
+def _produced(conn: sqlite3.Connection, stage: str, summary: Any) -> dict[str, Any] | None:
+    """Rows one lifecycle attempt produced, found by the run id its stage returned."""
+    run_id = summary.get("run_id") if isinstance(summary, dict) else None
+    if not run_id:
+        return None
+    queries = {
+        "predictions": ("predictions", "SELECT strategy_id, COUNT(*) FROM predictions WHERE run_id = ? GROUP BY 1"),
+        "discovery": ("discovery_candidates", "SELECT strategy_type, COUNT(*) FROM discovery_candidates "
+                                              "WHERE json_extract(metadata_json, '$.run_id') = ? GROUP BY 1"),
+    }
+    if stage not in queries:
+        return {"run_id": run_id}
+    table, sql = queries[stage]
+    try:
+        counts = dict(conn.execute(sql, (run_id,)).fetchall())
+    except sqlite3.OperationalError:
+        return None
+    return {"table": table, "run_id": run_id, "by_strategy": counts, "total": sum(counts.values())}
+
+
+def _status_file(conn: sqlite3.Connection, stage: str, *, admin: bool) -> dict[str, Any] | None:
+    """The stage's own latest status file (what the lifecycle already writes)."""
+    from app.jobs.research_lifecycle import stage_status
+
+    db = _db_file(conn)
+    record = stage_status(stage, db) if db else None
+    if record is None or admin:
+        return record
+    return {key: value for key, value in record.items() if key not in INFRA | {"budget"}}
 
 
 def _history(conn: sqlite3.Connection, task: dict[str, Any], *, admin: bool, tenant_id: str, limit: int | None, offset: int | None) -> dict[str, Any]:
@@ -31,6 +62,7 @@ def _history(conn: sqlite3.Connection, task: dict[str, Any], *, admin: bool, ten
         for row in page["rows"]:
             if "summary_json" in row:
                 row["summary"] = row.pop("summary_json")
+            row["records"] = _produced(conn, task_id, row.get("summary"))
         return page
     if task_id == "research_publisher":
         names = columns(conn, "research_publications")
@@ -67,4 +99,8 @@ def build_task(conn: sqlite3.Connection, task_id: str, *, admin: bool = False, t
     found = next((task for task in catalog(conn, admin=admin, tenant_id=tenant_id) if task["id"] == task_id), None)
     if found is None:
         return None
-    return envelope("tasks", task=found, runs=_history(conn, found, admin=admin, tenant_id=tenant_id, limit=limit, offset=offset))
+    extra = {}
+    if task_id in {stage for stage, _, _ in LIFECYCLE}:
+        extra["status_file"] = _status_file(conn, task_id, admin=admin)
+    return envelope("tasks", task=found, runs=_history(conn, found, admin=admin, tenant_id=tenant_id, limit=limit,
+                                                       offset=offset), **extra)

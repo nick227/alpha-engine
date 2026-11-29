@@ -53,3 +53,21 @@ Paged objects:
 - `ml`: `models` with `train_start`, `train_end`, `weights_json`, `feature_importance_json`, `operational_status`. `scaler_json` and `clip_params_json` are omitted.
 
 Stale windows are in `app/internal_read_v1/research_console/common.py` (`STALE_HOURS`). A missing table is `unavailable`. A known loop with no heartbeat is `inactive`.
+
+## Reconciliation with the autonomous research lifecycle
+
+- Every row of `predictions.records`, `discovery.candidates`, `discovery.outcomes` and `consensus.signals`
+  carries `evidence_kind` (`forward`, `backtest`, `replay`, `evaluation`, `unclassified`), computed with the
+  same rule as `/api/research-data` (`app/internal_read_v1/research_data.py`). Nothing is filtered out:
+  research results are shown whether or not their strategy qualifies for recommendations.
+- `strategies.forward_performance`: `strategy_forward_performance` rows (n, hit rate, Wilson interval,
+  baseline, `validated_edge`, `reason`). Qualification is a label, not a visibility filter. Paging: `offset_forward`.
+- `strategies.definitions` orders by `id` (the table has no `created_at`; ordering by it made the page `unavailable`).
+- `ml`: when the requested tenant has no models, models are read from the training tenant
+  (`ML_MODEL_TENANT`, default `ml_train`, where every trained model is stored); `model_tenant` says which.
+
+- Tasks (`/api/console/tasks/{task_id}` for `market_data`, `discovery`, `predictions`, `evaluation`): each
+  `research_runs` row in `runs.rows` also carries `records` — the rows that attempt produced, found by the run id
+  its stage returned (`predictions` or `discovery_candidates`, counted by strategy) — and the response carries
+  `status_file`, the stage's own latest status file. Both are read from what the lifecycle already stores;
+  there is no separate task log.

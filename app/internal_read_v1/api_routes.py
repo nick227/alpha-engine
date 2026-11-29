@@ -931,3 +931,4 @@ def api_research_data_lifecycle() -> dict[str, Any]:
     from app.jobs.research_lifecycle import report
 
     return report(db_path())
+
