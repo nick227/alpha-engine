@@ -8,6 +8,7 @@ Read-only JSON for the TradeLoom `/alpha-engine` console. TradeLoom calls these 
 
 | Method | Path |
 |---|---|
+| GET | `/api/console/brief` |
 | GET | `/api/console/foundation` |
 | GET | `/api/console/market` |
 | GET | `/api/console/discovery` |
@@ -43,6 +44,7 @@ Paged objects:
 
 ## Section bodies
 
+- `brief`: the latest accepted publication (`direction`, `horizon`, `confidence` from holdout precision, `verdict`, `holdout`, ranked `calls`), the latest discovery win rates for one horizon, stored `strategy_performance`, and stored `prediction_scores`. A call includes `predicted_return` only when that stored value is non-zero, and `momentum` only when the publication stored it. `verdict` is `no_proven_edge`, `edge_not_out_of_sample`, `beat_baseline`, or `not_evaluated`.
 - `foundation`: `health`, `heartbeats`, `tables` (row counts and freshness), `sqlite_table_count`, `coverage` (`timeframes`, `months`), `infrastructure` (`database_path`, `profile_directory`, `pipeline_sentinel`) or `null`.
 - `market`: `prices`, `timeframes`, `bars`, `selected_ticker`, `selected_timeframe`.
 - `discovery`: all seven registry strategies (`realness_repricer`, `narrative_lag`, `silent_compounder`, `ownership_vacuum`, `balance_sheet_survivor`, `sniper_coil`, `volatility_breakout`) plus `candidates`, `outcomes`, `stats`. Candidate `metadata_json` is parsed.

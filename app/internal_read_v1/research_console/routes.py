@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
+from app.internal_read_v1.research_console.brief import build_brief
 from app.internal_read_v1.research_console.consensus import build_consensus
 from app.internal_read_v1.research_console.discovery import build_discovery
 from app.internal_read_v1.research_console.events import build_events
@@ -21,6 +22,7 @@ from app.internal_read_v1.research_console.tasks import build_tasks
 router = APIRouter(prefix="/api/console", tags=["research-console"])
 
 BUILDERS = {
+    "brief": build_brief,
     "foundation": build_foundation,
     "market": build_market,
     "discovery": build_discovery,

@@ -386,6 +386,7 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
         "allowed",
         "high",
     ),
+    EndpointSpec("api_console_brief", "GET", "/api/console/brief", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_foundation", "GET", "/api/console/foundation", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_market", "GET", "/api/console/market", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_discovery", "GET", "/api/console/discovery", "api_smoke", "minimal_empty", "allowed", "normal"),
