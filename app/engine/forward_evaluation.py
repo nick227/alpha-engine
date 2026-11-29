@@ -296,6 +296,9 @@ def run(db_path: str, *, trigger: str = "manual") -> dict[str, Any]:
                 rec["performance"] = {f"{p['strategy_id']}|{p['horizon']}": {"n": p["n"], "reason": p["reason"]}
                                       for p in perf}
                 rec["consensus"] = build_consensus(conn, perf, now=now, run_id=run_id)
+                from app.forecast.price_range import evaluate_matured
+
+                rec["price_ranges"] = evaluate_matured(conn, now=now)
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")

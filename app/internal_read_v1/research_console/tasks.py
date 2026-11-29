@@ -18,6 +18,7 @@ LIFECYCLE = (
     ("market_data", 120, (("price_bars", "market"),)),
     ("discovery", 168, (("discovery_candidates", "discovery"),)),
     ("predictions", 168, (("predictions", "predictions"),)),
+    ("ranges", 168, (("price_range_forecasts", "forecasts"),)),
     ("evaluation", 168, (("prediction_outcomes", "predictions"),)),
 )
 LOOPS = ("live", "replay", "optimizer")
