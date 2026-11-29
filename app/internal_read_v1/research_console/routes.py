@@ -14,6 +14,8 @@ from app.internal_read_v1.research_console.market import build_market
 from app.internal_read_v1.research_console.ml import build_ml
 from app.internal_read_v1.research_console.predictions import build_predictions
 from app.internal_read_v1.research_console.strategies import build_strategies
+from app.internal_read_v1.research_console.task_history import build_task
+from app.internal_read_v1.research_console.tasks import build_tasks
 
 router = APIRouter(prefix="/api/console", tags=["research-console"])
 
@@ -66,3 +68,22 @@ def _handler(section: str):
 
 for _section in BUILDERS:
     router.add_api_route(f"/{_section}", _handler(_section), methods=["GET"])
+
+
+@router.get("/tasks")
+def read_console_tasks(request: Request) -> dict[str, Any]:
+    service = getattr(request.app.state, "service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="console_unavailable")
+    return build_tasks(service.store.conn, **_query(request))
+
+
+@router.get("/tasks/{task_id}")
+def read_console_task(task_id: str, request: Request) -> dict[str, Any]:
+    service = getattr(request.app.state, "service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="console_unavailable")
+    body = build_task(service.store.conn, task_id, **_query(request))
+    if body is None:
+        raise HTTPException(status_code=404, detail="unknown_task")
+    return body

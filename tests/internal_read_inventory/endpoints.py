@@ -394,6 +394,8 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_console_strategies", "GET", "/api/console/strategies", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_consensus", "GET", "/api/console/consensus", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_ml", "GET", "/api/console/ml", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_tasks", "GET", "/api/console/tasks", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_task", "GET", "/api/console/tasks/{task_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
 )
 
 

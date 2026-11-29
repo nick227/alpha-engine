@@ -16,6 +16,10 @@ Read-only JSON for the TradeLoom `/alpha-engine` console. TradeLoom calls these 
 | GET | `/api/console/strategies` |
 | GET | `/api/console/consensus` |
 | GET | `/api/console/ml` |
+| GET | `/api/console/tasks` |
+| GET | `/api/console/tasks/{task_id}` |
+
+`/tasks` lists lifecycle stages from `research_runs` and the existing daily pipeline, live bars, and runtime loop status. `/tasks/{task_id}` is that task's stored execution history. `admin=1` adds host, pid, database path, storage fields, and heartbeat `notes`. There is no route that starts or reconfigures a job.
 
 Shared query parameters: `tenant_id` (default `default`), `limit` (1–100, default 25), `offset`, `ticker`, `timeframe`, `strategy`, `symbol`, `as_of`, `run_id`, `horizon`, `track`, `status`, plus `offset_outcomes`, `offset_scored`, `offset_mra`, `offset_runs`, `offset_scores`, `offset_performance`, `offset_evolution`, `offset_rankings`, `offset_recommendations`. `admin=1` adds infrastructure fields on foundation and heartbeat `notes`.
 

@@ -82,6 +82,8 @@ This section is the source of truth for what is currently exposed by `app/intern
 | GET | `/api/console/strategies` | `tenant_id`, `track`, `status`, `limit`, `offset` | Definitions, performance, regime stats, stability, evolution. |
 | GET | `/api/console/consensus` | `tenant_id`, `ticker`, `limit`, `offset` | Consensus signals, rankings, house recommendations. |
 | GET | `/api/console/ml` | `tenant_id`, `horizon`, `limit`, `offset` | Retained models, windows, factors, weights, validation. |
+| GET | `/api/console/tasks` | `tenant_id`, `admin` | Lifecycle stages plus scheduler status. `admin=1` adds host, pid, and paths on history. |
+| GET | `/api/console/tasks/{task_id}` | `tenant_id`, `admin`, `limit`, `offset` | Execution history for one task. |
 
 Field-level contract: [research-console-read-v1.md](./research-console-read-v1.md).
 
