@@ -31,3 +31,29 @@ calendar days; FRED uses per-frequency limits. Required coverage: macro 100%, ac
 Run once: `python -m app.jobs.market_data --once [--tiers macro] [--no-fred]`.
 Daily: `ALPHA_MARKET_DATA_ENABLED=true` (after `ALPHA_MARKET_DATA_UTC_HOUR`, default 22). Status:
 `<data dir>/market-data-status.json`, also under `GET /api/research-data/processes`.
+
+## Autonomous discovery (`app.discovery.autonomous`)
+
+Runs the seven discovery strategies once the macro and broad tiers are fresh (otherwise
+`state=blocked, reason=stale_inputs`, nothing written). With T the latest stored session, the
+decision date (`as_of_date`) is the next weekday; features come from bars through T only, built
+point-in-time from `price_bars` (never the legacy `feature_snapshot` table, which stopped in April);
+symbols whose last bar is not T or that have duplicate rows for one session are excluded and
+counted. Configurations are the strategies' defaults: no adaptive selection, no mutation, no
+global state. Output: `discovery_candidates` (metadata `source=autonomous_discovery/v1`, run id,
+feature session, every input feature), `feature_snapshot` rows for T, a `discovery_jobs` ledger
+row, `<data dir>/discovery-status.json`. It does not write `candidate_queue` (admission changes
+the active universe) or predictions.
+
+Outcomes (`discovery_candidate_outcomes`, horizons 1/5/20 sessions): entry is the first stored
+session close on/after the decision date, exit the h-th session after it; raw close-to-close
+returns. Unlike the legacy `outcomes` command there is no −15% stop-loss overlay and no fallback
+to `feature_snapshot` prices. Incomplete horizons are completed on later runs. Rows from earlier
+pipelines are left untouched.
+
+Dry run on a fresh copy (2026-11-27 session, 2,317 symbols, 7 s, 690 MB RSS): 2,176 scored
+(72 not current, 69 duplicate sessions); realness_repricer 5, narrative_lag 27,
+silent_compounder 50, balance_sheet_survivor 50, ownership_vacuum 0 (it targets < $10M ADV but
+the shared quality gate requires ≥ $5M, so its raw scores stay below the 0.20 minimum),
+sniper_coil 0 (VIX 23.81 < VIX3M 23.82: no fear regime), volatility_breakout 0 (its MA/ATR
+inputs are now computed; no symbol passed its expansion + trend + volume gates that day).

@@ -399,6 +399,9 @@ def build_process_status(conn: sqlite3.Connection | None, *, path: str | None = 
                            "flags": {k: os.environ.get(k) for k in _PROCESS_FLAGS}}
     out["live_bars"] = live_bars.read_status(p)
     out["market_data"] = market_data.read_status(p)
+    from app.discovery import autonomous as discovery
+
+    out["discovery"] = discovery.read_status(p)
     out["pipeline"] = pipeline_control.summary(p)
     cutover = _read_json(data_dir / ".cutover_state.json")
     out["compact_cutover"] = (
