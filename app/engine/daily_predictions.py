@@ -213,6 +213,8 @@ def predict(conn: sqlite3.Connection, *, latest: str, tickers: list[str], strate
                         "strategy_registered_tenant": cfg.config.get("_registered_tenant"),
                         "reference_close": ctx["entry_price"], "entry_rule": "first_session_close_after_publication",
                         "horizon_sessions": HORIZON_SESSIONS[horizon],
+                        # what a hit means: ML models are trained on forward return in excess of SPY
+                        "target": "excess_vs_spy" if cfg.strategy_type == "ml_factor" else "absolute",
                         "context": {k: ctx.get(k) for k in _CONTEXT_KEYS},
                         "regime_gate": {"reason": gate.reason, "confidence_multiplier": gate.confidence_multiplier}}
             rows.append({

@@ -141,8 +141,9 @@ def evaluate_predictions(conn: sqlite3.Connection, closes: _Closes, *, now: str)
             pending += 1
             continue
         bench_ret = bench[1] / bench[0] - 1.0
-        signed = sign * st["ret"]
         excess = sign * (st["ret"] - bench_ret)
+        # a hit is judged on the strategy's own target: absolute direction, or excess over SPY (ML)
+        signed = excess if snap.get("target") == "excess_vs_spy" else sign * st["ret"]
         suspect = st["max_daily_move"] > MAX_DAILY_MOVE
         oid = f"fwd_{pid}"
         conn.execute(
@@ -183,12 +184,15 @@ def _perf_row(strategy_id: str, horizon: str, family: str, samples: list[dict[st
 def compute_performance(conn: sqlite3.Connection, closes: _Closes, *, now: str) -> list[dict[str, Any]]:
     conn.execute(PERF_DDL)
     groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    for sid, horizon, signed, ret, excess, entry_date, exit_date in conn.execute(
+    for sid, horizon, signed, ret, excess, entry_date, exit_date, target, direction in conn.execute(
             "SELECT p.strategy_id, p.horizon, o.return_pct, o.actual_return, o.residual_alpha, "
-            "json_extract(p.feature_snapshot_json, '$.feature_session'), o.target_time "
+            "json_extract(p.feature_snapshot_json, '$.feature_session'), o.target_time, "
+            "json_extract(p.feature_snapshot_json, '$.target'), p.prediction "
             "FROM prediction_outcomes o JOIN predictions p ON p.id = o.prediction_id "
             "WHERE o.tenant_id = ? AND o.idempotency_key LIKE ? AND COALESCE(o.is_quarantined, 0) = 0",
             (TENANT, f"{SOURCE}:%")):
+        if target == "excess_vs_spy":  # baseline 'always up' on the target: raw excess return
+            ret = excess if direction == "up" else -excess
         groups.setdefault((sid, horizon, "prediction"), []).append(
             {"signed": signed, "ret": ret, "excess": excess, "entry": entry_date, "exit": exit_date})
     for stype, h, entry_date, exit_date, ret in conn.execute(
