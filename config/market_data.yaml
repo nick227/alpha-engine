@@ -15,7 +15,7 @@ tiers:
     calendar: exchange
   active:
     active: true
-    window_days: 400           # 252-session features + buffer
+    window_days: 1100          # 3 years: price-range calibration (price_range/v1) and 252-session features
     calendar: exchange
   broad:
     from_db:

@@ -289,6 +289,10 @@ def _compute(conn: sqlite3.Connection, tenant_id: str) -> dict[str, Any]:
     publication = _publication(conn, tenant_id)
     lifecycle = _lifecycle(conn)
     ml = _ml(conn)
+    from app.internal_read_v1.research_console.forecasts import _forward as range_forward, _historical as range_hist
+
+    ranges = ({"historical_simulation": range_hist(conn, None), "forward": range_forward(conn, None)}
+              if table_present(conn, "price_range_forecasts") else None)
     pending = _pending(conn, tenant_id)
 
     verified = [dict(p, kind="strategy_forward_evidence") for p in forward_perf if p["verified"]]
@@ -314,6 +318,12 @@ def _compute(conn: sqlite3.Connection, tenant_id: str) -> dict[str, Any]:
     findings.append({"kind": "ml", "as_of": ml.get("newest"), "verified": False,
                      "finding": f"{ml.get('models')} retained models, {ml.get('servable') or 0} inside the 30-day "
                                 f"expiry with a passed gate; ML inference {'active' if ml.get('inference_active') else 'inactive'}"})
+    if ranges and ranges["historical_simulation"]:
+        parts = [f"{r['horizon_sessions']}-session 80% range covered {r['coverage80']:.1%} "
+                 f"(width {r['mean_width80_pct']:.1%})" for r in ranges["historical_simulation"]]
+        findings.append({"kind": "price_range", "as_of": ranges["historical_simulation"][0]["computed_at"],
+                         "verified": False, "evidence": "historical_simulation",
+                         "finding": "price_range/v1 walk-forward: " + "; ".join(parts) + " — see /api/console/forecasts"})
     suspect = [d for d in discovery if d["quality"] == "suspect"]
     if suspect:
         findings.append({"kind": "data_quality", "as_of": None, "verified": None, "evidence": "historical_simulation",
@@ -347,6 +357,7 @@ def _compute(conn: sqlite3.Connection, tenant_id: str) -> dict[str, Any]:
                       "coin_flip": 0.5, "spy": "SPY close-to-close over the same entry/exit dates",
                       "publication": "holdout baseline rate stored with each research publication"},
         "forecast_error": _forecast_error(conn, tenant_id),
+        "price_range_forecasts": ranges,
         "strategy_effectiveness": {"forward": forward_perf, "predictions": by_strategy, "discovery": discovery,
                                    "calibration": _calibration(conn, tenant_id)},
         "ml": ml,

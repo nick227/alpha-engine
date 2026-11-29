@@ -52,7 +52,7 @@ def test_tasks_read_lifecycle_runs_and_scheduler_status(tmp_path, monkeypatch):
     body = build_tasks(conn, admin=False)
     by_id = {task["id"]: task for task in body["tasks"]}
     assert [task["id"] for task in body["tasks"]] == [
-        "market_data", "discovery", "predictions", "evaluation", "research_publisher",
+        "market_data", "discovery", "predictions", "ranges", "evaluation", "research_publisher",
         "daily_pipeline", "live_bars", "live", "replay", "optimizer",
     ]
     assert by_id["discovery"]["dataset_status"] == "current"

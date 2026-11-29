@@ -54,7 +54,7 @@ def test_runs_in_dependency_order_and_completes_the_session(tmp_path: Path) -> N
     db = _db(tmp_path, ["2026-11-27"])
     rec = Recorder()
     out = R.run_due(db, now=NOW, stages=rec.stages())
-    assert rec.calls == ["market_data", "discovery", "predictions", "evaluation"]
+    assert rec.calls == ["market_data", "discovery", "predictions", "ranges", "evaluation"]
     assert out["market_session"] == "2026-11-27" and out["complete"] is True
     # a second tick the same day: nothing is due
     rec2 = Recorder()
@@ -84,7 +84,7 @@ def test_recovery_resumes_from_the_failed_stage(tmp_path: Path) -> None:
     rec = Recorder({"discovery": [{"state": "blocked", "reason": "stale_inputs"}]})
     R.run_due(db, now=NOW, stages=rec.stages())
     R.run_due(db, now=NOW, stages=rec.stages())
-    assert rec.calls == ["market_data", "discovery", "discovery", "predictions", "evaluation"]
+    assert rec.calls == ["market_data", "discovery", "discovery", "predictions", "ranges", "evaluation"]
     assert R.report(db)["stages"]["discovery"]["attempts"] == 2
 
 
@@ -111,7 +111,7 @@ def test_new_session_runs_again_but_weekend_does_not(tmp_path: Path) -> None:
     assert saturday.calls == ["market_data"]  # refresh ran, session unchanged, nothing else due
     monday = Recorder(on_market=add_monday)
     out = R.run_due(db, now=datetime(2026, 12, 1, 22, 30, tzinfo=timezone.utc), stages=monday.stages())
-    assert monday.calls == ["market_data", "discovery", "predictions", "evaluation"]
+    assert monday.calls == ["market_data", "discovery", "predictions", "ranges", "evaluation"]
     assert out["market_session"] == "2026-11-30" and out["complete"]
     assert [s["market_session"] for s in R.report(db)["sessions"]] == ["2026-11-30", "2026-11-27"]
 
