@@ -4,7 +4,9 @@ One read-only payload with the strongest *verified* headline numbers, prediction
 baselines, forecast error, strategy effectiveness and the latest research findings. Every number says
 which evidence it is (``forward`` vs ``historical_simulation``) and nothing unverified is promoted:
 
-* ``headline.items`` only ever holds forward results that pass the validation rule used by the
+* ``strongest_experimental`` always lists the strongest available results — validated or not — with
+  their figures, sample sizes and limitations: research visibility never depends on validation.
+* ``headline.items`` (qualification) only ever holds forward results that pass the validation rule used by the
   recommendation gate (n ≥ 30, Wilson 95% lower bound above the always-up rate of the same windows,
   positive excess over SPY) or a research publication whose holdout beat its baseline out of sample.
   When nothing qualifies, ``headline.status = "no_verified_result"``; nothing is substituted.
@@ -355,6 +357,56 @@ def _compute(conn: sqlite3.Connection, tenant_id: str) -> dict[str, Any]:
     }
 
 
+EXPERIMENTAL_MIN_N = 30   # below this a rate is too unstable to rank; such rows stay listed in their own sections
+EXPERIMENTAL_LIMIT = 12
+
+
+def _limitations(item: dict[str, Any], *, family: str) -> list[str]:
+    out = []
+    if item.get("evidence") != "forward":
+        out.append("historical simulation, not a forward track record")
+    if not item.get("verified"):
+        out.append(f"not validated: {item.get('validation')}")
+    if item.get("mean_excess_vs_spy") is None:
+        out.append("excess return vs SPY not available for these rows")
+    out.append("interval assumes independent outcomes; overlapping horizons and same-day correlation make it too narrow")
+    if family == "discovery":
+        out.append("universe chosen from today's listings (survivorship): long picks beat SPY partly by construction")
+    out.extend(item.get("quality_flags") or [])
+    return out
+
+
+def strongest_experimental(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """The strongest results available, validated or not, ranked by edge over their own baseline."""
+    cands = []
+    for g in body["strategy_effectiveness"]["predictions"]:
+        cands.append(("prediction_strategy", g, f"{g['strategy_id']} {g['horizon']}"))
+    for g in body["strategy_effectiveness"]["discovery"]:
+        cands.append(("discovery", g, f"{g['strategy']} {g['horizon_sessions']} sessions"))
+    for g in body["strategy_effectiveness"]["forward"]:
+        cands.append(("forward_strategy", {**g, "edge_vs_baseline": (g["hit_rate"] - g["baseline_always_up"])
+                      if g.get("hit_rate") is not None and g.get("baseline_always_up") is not None else None},
+                      f"{g['strategy']} {g['horizon']}"))
+    pub = body["research_publication"]
+    if pub.get("holdout_hit_rate") is not None and pub.get("baseline_always_up") is not None:
+        cands.append(("research_publication", {**pub, "n": pub.get("holdout_signals"), "hit_rate": pub["holdout_hit_rate"],
+                      "edge_vs_baseline": pub["holdout_hit_rate"] - pub["baseline_always_up"], "validation": pub["verdict"]},
+                      pub["strategy"]))
+    ranked = []
+    for family, g, label in cands:
+        if g.get("edge_vs_baseline") is None or (g.get("n") or 0) < EXPERIMENTAL_MIN_N:
+            continue
+        ranked.append({"label": label, "family": family, "evidence": g.get("evidence"), "n": g.get("n"),
+                       "hit_rate": g.get("hit_rate"), "baseline_always_up": g.get("baseline_always_up"),
+                       "edge_vs_baseline": g["edge_vs_baseline"], "hit_rate_ci95": g.get("hit_rate_ci95"),
+                       "mean_signed_return": g.get("mean_signed_return"),
+                       "median_signed_return": g.get("median_signed_return"),
+                       "mean_excess_vs_spy": g.get("mean_excess_vs_spy"), "verified": bool(g.get("verified")),
+                       "validation": g.get("validation"), "limitations": _limitations(g, family=family)})
+    ranked.sort(key=lambda r: r["edge_vs_baseline"], reverse=True)
+    return ranked[:EXPERIMENTAL_LIMIT]
+
+
 def _key(conn: sqlite3.Connection, tenant_id: str) -> str:
     row = conn.execute("PRAGMA database_list").fetchone()
     return f"{row[2] if row else ''}|{tenant_id}"
@@ -368,6 +420,8 @@ def build_summary(conn: sqlite3.Connection, *, tenant_id: str = "default", **_un
             return envelope("summary", **hit[1], cached=True)
     started = time.monotonic()
     body = _compute(conn, tenant_id)
+    # visibility is separate from qualification: always show the strongest results, validated or not
+    body["strongest_experimental"] = strongest_experimental(body)
     body["compute_seconds"] = round(time.monotonic() - started, 3)
     body["computed_at"] = datetime.now(timezone.utc).isoformat()
     with _cache_lock:
