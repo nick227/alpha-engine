@@ -13,6 +13,11 @@ cached for 10 minutes (`cached`, `computed_at`, `compute_seconds`). Code:
 
 ## Rules the payload guarantees
 
+0. **Visibility is separate from qualification.** `strongest_experimental[]` always lists the strongest
+   available results (n ≥ 30, ranked by edge over their own baseline), validated or not, each with
+   `evidence`, figures, `verified`, `validation` and a `limitations[]` list. Show it; label it
+   "experimental". Validation decides only `headline` (and recommendations), never what is visible.
+
 1. **Headline = verified only.** `headline.items` contains only (a) forward strategy evidence that passes
    the same rule as the recommendation gate — n ≥ 30, Wilson 95% lower bound above the always-up rate of
    the same windows, mean excess over SPY > 0 — or (b) a research publication whose holdout beat its
