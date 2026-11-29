@@ -211,3 +211,15 @@ def test_ml_predictions_are_scored_on_excess_over_spy(tmp_path: Path) -> None:
     assert got["ml"] == (0, pytest.approx(-0.03))
     perf = {p["strategy_id"]: p for p in E.compute_performance(conn, E._Closes(conn), now="n")}
     assert perf["ml-factor-v1"]["baseline_hit_rate"] == 0.0  # always-up on excess: AAA lagged
+
+
+def test_validation_requires_edge_robust_to_date_clustering() -> None:
+    # 40 outcomes on 2 dates: one date all hits, one all misses -> row-level Wilson looks fine, clusters do not
+    samples = ([{"signed": 0.01, "ret": -0.01, "excess": 0.01, "entry": "2026-11-02", "exit": "x"}] * 35 +
+               [{"signed": -0.01, "ret": 0.01, "excess": 0.01, "entry": "2026-11-03", "exit": "x"}] * 5)
+    row = E._perf_row("s", "7d", "prediction", samples, "now")
+    assert row[13] == "edge_not_robust_to_date_clustering" and row[12] == 0
+    spread = [{"signed": 0.01 if i % 10 else -0.01, "ret": -0.01 if i % 2 else 0.01, "excess": 0.005,
+               "entry": f"2026-10-{(i % 25) + 1:02d}", "exit": "x"} for i in range(200)]
+    ok = E._perf_row("s", "7d", "prediction", spread, "now")
+    assert ok[13] == "validated" and ok[17] > 0 and ok[18] == 25
