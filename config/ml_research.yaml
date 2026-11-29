@@ -1,0 +1,15 @@
+# Local research lab (app.ml.research_lab): the ML training universe and walk-forward settings.
+# Runs only against a dedicated local warehouse database, never the production volume.
+universe: [AAPL, ADBE, AMAT, AMD, AMZN, ASML, AVGO, BAC, CRM, CVX, GOOGL, GS, INTC, JNJ, JPM, KLAC, KO, LRCX,
+           META, MRVL, MS, MSFT, MU, NFLX, NVDA, ORCL, PG, QCOM, SMCI, TSLA, TSM, TXN, WFC, WMT, XOM]
+horizons: [7d]
+history_start: "2016-01-01"     # bars fetched from here (252-session lookbacks need warm-up)
+rows_start: "2018-01-01"        # first learning row
+walk_forward: {train_days: 180, predict_days: 30, step_days: 30}
+min_feature_coverage: 0.6
+# deployment criteria for the newest model of a horizon (all must hold)
+deployment:
+  recent_folds: 12              # walk-forward folds evaluated, every fold model counted (no selection)
+  min_oos_rows: 300
+  min_positive_ic_share: 0.6
+  max_model_age_days: 30        # same expiry the production loader enforces

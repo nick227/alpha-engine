@@ -772,9 +772,20 @@ async def _lifespan(app: FastAPI):
     app.state.live_bars_scheduler = live_bars
     if live_bars.is_enabled():
         live_bars.start()
+    from app.jobs.market_data import MarketDataScheduler
+    from app.jobs.research_lifecycle import LifecycleScheduler
+
+    lifecycle = LifecycleScheduler(db)
+    market_data = MarketDataScheduler(db)
+    if lifecycle.is_enabled():
+        lifecycle.start()  # includes the market-data stage; the standalone scheduler stays off
+    elif market_data.is_enabled():
+        market_data.start()
     try:
         yield
     finally:
+        lifecycle.stop()
+        market_data.stop()
         live_bars.stop()
         scheduler.stop()
         svc.close()
