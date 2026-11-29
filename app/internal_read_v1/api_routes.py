@@ -831,3 +831,104 @@ def api_market_session_close(request: Request, ticker: str, session: str | None 
         "timeframe": "1d", "source": "alpha-engine price_bars",
     }
 
+
+
+# ── Research data contract (research-data/v1): read-only inventory + paginated rows ──
+
+_RESEARCH_DATA_RESERVED = {"from", "to", "evidence", "limit", "cursor", "include_heavy"}
+
+
+def _research_data_call(fn):
+    from app.internal_read_v1.research_data import ResearchDataError, open_readonly
+
+    try:
+        conn = open_readonly()
+    except ResearchDataError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    try:
+        return fn(conn)
+    except ResearchDataError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/research-data/catalog")
+def api_research_data_catalog() -> dict[str, Any]:
+    """Declared research tables: filters, keyset order, heavy columns, evidence classification."""
+    from app.internal_read_v1.research_data import describe_catalog
+
+    return describe_catalog()
+
+
+@router.get("/research-data/inventory")
+def api_research_data_inventory() -> dict[str, Any]:
+    """Row counts, date ranges, tenants and backtest/forward/replay split per research table (cached 5 min)."""
+    from app.internal_read_v1.research_data import build_inventory
+
+    return _research_data_call(build_inventory)
+
+
+@router.get("/research-data/processes")
+def api_research_data_processes() -> dict[str, Any]:
+    """Price refresh, pipeline, publisher, cutover and storage status."""
+    from app.internal_read_v1.research_data import ResearchDataError, build_process_status, open_readonly
+
+    try:
+        conn = open_readonly()
+    except ResearchDataError:
+        conn = None
+    try:
+        return build_process_status(conn)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+@router.get("/research-data/tables/{table}")
+def api_research_data_rows(
+    request: Request,
+    table: str,
+    limit: int = 100,
+    cursor: str | None = None,
+    evidence: str | None = None,
+    include_heavy: bool = False,
+) -> dict[str, Any]:
+    """Keyset-paginated rows (newest first). Filters are exact-match query params declared per table;
+    `from`/`to` bound the table's date column (inclusive)."""
+    from app.internal_read_v1.research_data import query_rows
+
+    qp = request.query_params
+    filters = {k: v for k, v in qp.items() if k not in _RESEARCH_DATA_RESERVED}
+    return _research_data_call(lambda conn: query_rows(
+        conn, table, filters=filters, date_from=qp.get("from"), date_to=qp.get("to"), evidence=evidence,
+        limit=limit, cursor=cursor, include_heavy=include_heavy))
+
+
+@router.get("/research-data/freshness")
+def api_research_data_freshness() -> dict[str, Any]:
+    """Whether each research input tier and FRED series is current (sessions behind the market reference)."""
+    from app.market_data.freshness import build_report
+
+    return _research_data_call(lambda conn: build_report(conn))
+
+
+@router.get("/research-data/ml-readiness")
+def api_research_data_ml_readiness(tickers: str | None = None) -> dict[str, Any]:
+    """Newest passed-gate model per horizon: age vs expiration gate, and strict production feature coverage."""
+    from app.internal_read_v1.research_data import db_path
+    from app.ml.inference_readiness import readiness
+    from app.research_publication.live_universe import live_universe
+
+    wanted = [t.strip().upper() for t in tickers.split(",") if t.strip()][:50] if tickers else live_universe()
+    return readiness(db_path(), tickers=wanted)
+
+
+@router.get("/research-data/lifecycle")
+def api_research_data_lifecycle() -> dict[str, Any]:
+    """Research lifecycle: latest session completion per stage, recent attempts, storage vs floor."""
+    from app.internal_read_v1.research_data import db_path
+    from app.jobs.research_lifecycle import report
+
+    return report(db_path())
+

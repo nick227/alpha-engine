@@ -9,6 +9,7 @@ from app.internal_read_v1.research_console.common import (
     STALE_HOURS,
     classify,
     envelope,
+    evidence_select,
     fetch_all,
     paged,
     table_present,
@@ -108,11 +109,13 @@ def build_discovery(
             conn, table="discovery_candidates", tenant_id=tenant_id, order="as_of_date DESC, score DESC",
             where=where, params=params, limit=limit, offset=offset, time_column="as_of_date",
             stale_after_hours=STALE_HOURS["discovery_candidates"], json_keys=("metadata_json",),
+            select=evidence_select(conn, "discovery_candidates"),
         ),
         outcomes=paged(
             conn, table="discovery_candidate_outcomes", tenant_id=tenant_id, order="as_of_date DESC, symbol",
             where=where, params=params, limit=limit, offset=offset_outcomes, time_column="as_of_date",
             stale_after_hours=STALE_HOURS["discovery_candidate_outcomes"],
+            select=evidence_select(conn, "discovery_candidate_outcomes"),
         ),
         stats=paged(
             conn, table="discovery_stats", tenant_id=tenant_id, order="computed_at DESC",

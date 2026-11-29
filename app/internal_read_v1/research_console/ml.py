@@ -44,6 +44,14 @@ def build_ml(
     offset: int | None = 0,
     **_unused: Any,
 ) -> dict[str, Any]:
+    # Trained models are stored under the training tenant (ML_MODEL_TENANT, default ml_train), not the
+    # serving tenant: when the requested tenant has no models, show the training tenant's.
+    import os
+
+    if table_present(conn, "ml_models"):
+        own = fetch_one(conn, "SELECT COUNT(*) AS n FROM ml_models WHERE tenant_id = ?", (tenant_id,))
+        if own is not None and int(own.get("n") or 0) == 0:
+            tenant_id = os.getenv("ML_MODEL_TENANT") or "ml_train"
     where = "horizon = ?" if horizon else ""
     params = (horizon,) if horizon else ()
     if not table_present(conn, "ml_models"):
@@ -51,7 +59,7 @@ def build_ml(
             conn, table="ml_models", tenant_id=tenant_id, order="created_at DESC",
             limit=limit, offset=offset,
         )
-        return envelope("ml", models=models)
+        return envelope("ml", model_tenant=tenant_id, models=models)
     models = paged(
         conn, table="ml_models", tenant_id=tenant_id, order="created_at DESC",
         where=where, params=params, limit=limit, offset=offset, time_column="created_at",
@@ -66,4 +74,4 @@ def build_ml(
         )
         if passed is not None and int(passed.get("n") or 0) == 0 and models["total"]:
             models["dataset_status"] = "inactive"
-    return envelope("ml", models=models)
+    return envelope("ml", model_tenant=tenant_id, models=models)
