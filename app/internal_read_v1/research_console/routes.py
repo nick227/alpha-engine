@@ -1,0 +1,68 @@
+"""GET /api/console/{section} — research-console-read-v1."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+
+from app.internal_read_v1.research_console.consensus import build_consensus
+from app.internal_read_v1.research_console.discovery import build_discovery
+from app.internal_read_v1.research_console.events import build_events
+from app.internal_read_v1.research_console.foundation import build_foundation
+from app.internal_read_v1.research_console.market import build_market
+from app.internal_read_v1.research_console.ml import build_ml
+from app.internal_read_v1.research_console.predictions import build_predictions
+from app.internal_read_v1.research_console.strategies import build_strategies
+
+router = APIRouter(prefix="/api/console", tags=["research-console"])
+
+BUILDERS = {
+    "foundation": build_foundation,
+    "market": build_market,
+    "discovery": build_discovery,
+    "events": build_events,
+    "predictions": build_predictions,
+    "strategies": build_strategies,
+    "consensus": build_consensus,
+    "ml": build_ml,
+}
+
+
+def _flag(value: str | None) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes"}
+
+
+def _query(request: Request) -> dict[str, Any]:
+    src = request.query_params
+    keys = (
+        "tenant_id", "ticker", "timeframe", "strategy", "symbol", "as_of", "run_id",
+        "horizon", "track", "status", "limit", "offset", "offset_outcomes", "offset_scored",
+        "offset_mra", "offset_runs", "offset_scores", "offset_performance", "offset_evolution",
+        "offset_rankings", "offset_recommendations",
+    )
+    out: dict[str, Any] = {key: src.get(key) for key in keys if src.get(key) not in (None, "")}
+    for key in list(out):
+        if key == "limit" or key == "offset" or key.startswith("offset_"):
+            try:
+                out[key] = int(out[key])
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="invalid_paging") from exc
+    out["admin"] = _flag(src.get("admin"))
+    out["tenant_id"] = out.get("tenant_id") or "default"
+    return out
+
+
+def _handler(section: str):
+    def read(request: Request) -> dict[str, Any]:
+        service = getattr(request.app.state, "service", None)
+        if service is None:
+            raise HTTPException(status_code=503, detail="console_unavailable")
+        return BUILDERS[section](service.store.conn, **_query(request))
+
+    read.__name__ = f"read_console_{section}"
+    return read
+
+
+for _section in BUILDERS:
+    router.add_api_route(f"/{_section}", _handler(_section), methods=["GET"])

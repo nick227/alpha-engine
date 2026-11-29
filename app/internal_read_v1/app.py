@@ -807,6 +807,9 @@ class _InternalKeyMiddleware(BaseHTTPMiddleware):
 
 
 app.include_router(api_router)
+from app.internal_read_v1.research_console.routes import router as console_router
+
+app.include_router(console_router)
 
 app.add_middleware(
     CORSMiddleware,
