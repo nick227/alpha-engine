@@ -76,12 +76,20 @@ class Stage:
 
 
 def _market_data(db: str) -> dict[str, Any]:
+    """Succeeds when the market reference and every bar tier are fresh — what discovery and
+    predictions require (each re-checks it). FRED only feeds ML features, where the strict
+    FeatureBuilder already treats a stale series as missing, so stale FRED is reported, not blocking."""
     from app.jobs import market_data
 
     rec = market_data.refresh(db, trigger="lifecycle")
-    # partial refreshes are fine when the freshness gate still passes; downstream stages re-check it
-    if rec.get("state") == "partial" and (rec.get("freshness") or {}).get("ok"):
-        rec = {**rec, "state": "succeeded", "note": "partial refresh, freshness ok"}
+    fresh = rec.get("freshness") or {}
+    bars_ok = (fresh.get("reference") or {}).get("ok") and bool(fresh.get("tiers")) and all(
+        t.get("ok") for t in fresh["tiers"].values())
+    if rec.get("state") in ("succeeded", "partial") and bars_ok:
+        note = "bars fresh" + (f"; FRED stale: {fresh.get('fred_stale')}" if fresh.get("fred_stale") else "")
+        rec = {**rec, "state": "succeeded", "note": note}
+    elif rec.get("state") == "succeeded":
+        rec = {**rec, "state": "partial", "note": "bar tiers not fresh"}
     return rec
 
 
