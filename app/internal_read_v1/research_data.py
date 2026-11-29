@@ -145,6 +145,9 @@ CATALOG: tuple[TableSpec, ...] = (
     TableSpec("model_performance", "evaluation", "Environment-bucket model predictions and realised returns.",
               "prediction_date", ("prediction_date", "model_key"), filters=("model_key", "environment_bucket"),
               evidence_sql="'evaluation'", tenant_column=None),
+    TableSpec("macro_series", "market", "FRED macro series observations.",
+              "date", ("date", "series_id"), filters=("series_id", "source"), required_filters=("series_id",),
+              evidence_sql="'market'", tenant_column=None),
     TableSpec("feature_snapshot", "market", "Daily price-derived features per symbol.",
               "as_of_date", ("as_of_date", "id"), filters=("symbol",), required_filters=("symbol",),
               evidence_sql="'market'", tenant_column=None),
@@ -375,7 +378,7 @@ def describe_catalog() -> dict[str, Any]:
 
 # ── process status ────────────────────────────────────────────────────────────
 
-_PROCESS_FLAGS = ("ALPHA_LIVE_BARS_ENABLED", "ALPHA_PIPELINE_ENABLED", "ALPHA_SCHEDULER_ENABLED",
+_PROCESS_FLAGS = ("ALPHA_LIVE_BARS_ENABLED", "ALPHA_MARKET_DATA_ENABLED", "ALPHA_PIPELINE_ENABLED", "ALPHA_SCHEDULER_ENABLED",
                   "ALPHA_COMPACT_CUTOVER_ENABLED", "ALPHA_PIPELINE_MIN_FREE_MB")
 
 
@@ -388,13 +391,14 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 
 
 def build_process_status(conn: sqlite3.Connection | None, *, path: str | None = None) -> dict[str, Any]:
-    from app.jobs import live_bars, pipeline_control
+    from app.jobs import live_bars, market_data, pipeline_control
 
     p = path or db_path()
     data_dir = Path(p).resolve().parent
     out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "generated_at": _utc_now(),
                            "flags": {k: os.environ.get(k) for k in _PROCESS_FLAGS}}
     out["live_bars"] = live_bars.read_status(p)
+    out["market_data"] = market_data.read_status(p)
     out["pipeline"] = pipeline_control.summary(p)
     cutover = _read_json(data_dir / ".cutover_state.json")
     out["compact_cutover"] = (

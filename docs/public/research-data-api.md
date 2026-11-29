@@ -9,6 +9,7 @@ Authentication is the read API's usual `X-Internal-Key` header.
 | `GET /api/research-data/catalog` | The declared tables: filters, required filters, defaults, keyset order, heavy columns, evidence basis |
 | `GET /api/research-data/inventory` | Per table: `present`, `rows`, `date_range`, `tenants`, `evidence` split. Cached 5 min (`cached`, `compute_seconds`) |
 | `GET /api/research-data/tables/{table}` | Rows, newest first, keyset-paginated |
+| `GET /api/research-data/freshness` | Per-tier and FRED freshness against the market reference (see `docs/ops/market-data.md`) |
 | `GET /api/research-data/processes` | Scheduler flags, last price refresh, pipeline lock/last run, latest publication, cutover state, storage |
 
 ## Paging and filters

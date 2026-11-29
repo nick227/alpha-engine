@@ -903,3 +903,11 @@ def api_research_data_rows(
     return _research_data_call(lambda conn: query_rows(
         conn, table, filters=filters, date_from=qp.get("from"), date_to=qp.get("to"), evidence=evidence,
         limit=limit, cursor=cursor, include_heavy=include_heavy))
+
+
+@router.get("/research-data/freshness")
+def api_research_data_freshness() -> dict[str, Any]:
+    """Whether each research input tier and FRED series is current (sessions behind the market reference)."""
+    from app.market_data.freshness import build_report
+
+    return _research_data_call(lambda conn: build_report(conn))

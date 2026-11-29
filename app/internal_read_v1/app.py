@@ -772,9 +772,15 @@ async def _lifespan(app: FastAPI):
     app.state.live_bars_scheduler = live_bars
     if live_bars.is_enabled():
         live_bars.start()
+    from app.jobs.market_data import MarketDataScheduler
+
+    market_data = MarketDataScheduler(db)
+    if market_data.is_enabled():
+        market_data.start()
     try:
         yield
     finally:
+        market_data.stop()
         live_bars.stop()
         scheduler.stop()
         svc.close()
