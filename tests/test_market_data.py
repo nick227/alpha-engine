@@ -86,6 +86,11 @@ def _fred(series: str, start: str) -> list[tuple[str, float]]:
 
 
 @pytest.fixture(autouse=True)
+def _no_live_universe(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ALPHA_LIVE_UNIVERSE", "ZZLIVE")
+
+
+@pytest.fixture(autouse=True)
 def _clear_caches():
     mconf.load_config.cache_clear()
     yield
@@ -259,3 +264,15 @@ def test_projected_bars_count_business_days() -> None:
     full_starts, _ = job._plan_tier(["A"], {"A": "2026-11-20"}, today=TODAY, window_days=30, overlap_days=5,
                                     full=True)
     assert full_starts["A"] == TODAY - timedelta(days=30)
+
+
+def test_live_universe_is_never_fetched_but_still_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALPHA_LIVE_UNIVERSE", "SPY")
+    path = _db(tmp_path)
+    prov = FakeProvider()
+    rec = job.refresh(path, fetch_bars=prov, fetch_fred=_fred, today=TODAY, include_fred=False,
+                      sleep=lambda s: None, cfg=CFG)
+    assert all("SPY" not in tickers for tickers, _ in prov.calls)
+    assert rec["tiers"]["macro"]["symbols"] == 2
+    conn = sqlite3.connect(path)
+    assert mconf.resolve_universe(conn, CFG)["macro"] == ["QQQ", "SPY", "^VIX"]

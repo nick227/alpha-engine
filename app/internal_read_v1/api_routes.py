@@ -922,3 +922,12 @@ def api_research_data_ml_readiness(tickers: str | None = None) -> dict[str, Any]
 
     wanted = [t.strip().upper() for t in tickers.split(",") if t.strip()][:50] if tickers else live_universe()
     return readiness(db_path(), tickers=wanted)
+
+
+@router.get("/research-data/lifecycle")
+def api_research_data_lifecycle() -> dict[str, Any]:
+    """Research lifecycle: latest session completion per stage, recent attempts, storage vs floor."""
+    from app.internal_read_v1.research_data import db_path
+    from app.jobs.research_lifecycle import report
+
+    return report(db_path())
