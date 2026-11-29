@@ -44,7 +44,7 @@ def _query(request: Request) -> dict[str, Any]:
         "tenant_id", "ticker", "timeframe", "strategy", "symbol", "as_of", "run_id",
         "horizon", "track", "status", "limit", "offset", "offset_outcomes", "offset_scored",
         "offset_mra", "offset_runs", "offset_scores", "offset_performance", "offset_evolution",
-        "offset_rankings", "offset_recommendations",
+        "offset_rankings", "offset_recommendations", "offset_forward",
     )
     out: dict[str, Any] = {key: src.get(key) for key in keys if src.get(key) not in (None, "")}
     for key in list(out):

@@ -10,6 +10,7 @@ from app.internal_read_v1.research_console.common import (
     classify,
     empty_page,
     envelope,
+    evidence_select,
     fetch_all,
     fetch_one,
     paged,
@@ -28,6 +29,7 @@ def _records(conn, tenant_id, ticker, limit, offset):
         conn, table="predictions", tenant_id=tenant_id, order="timestamp DESC",
         where=where, params=params, limit=limit, offset=offset, time_column="timestamp",
         stale_after_hours=STALE_HOURS["predictions"], json_keys=_PRED_JSON,
+        select=evidence_select(conn, "predictions"),
     )
     if page["dataset_status"] == "unavailable" or not page["rows"]:
         return page

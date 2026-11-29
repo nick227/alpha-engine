@@ -10,6 +10,7 @@ from app.internal_read_v1.research_console.common import (
     classify,
     empty_page,
     envelope,
+    evidence_select,
     fetch_all,
     fetch_one,
     page_dict,
@@ -82,6 +83,7 @@ def build_consensus(
             conn, table="consensus_signals", tenant_id=tenant_id, order="p_final DESC, created_at DESC",
             where=where, params=params, limit=limit, offset=offset, time_column="created_at",
             stale_after_hours=STALE_HOURS["consensus_signals"],
+            select=evidence_select(conn, "consensus_signals"),
         ),
         rankings=_rankings(conn, tenant_id, symbol, limit, offset_rankings),
         recommendations=paged(

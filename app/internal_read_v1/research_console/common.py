@@ -121,6 +121,19 @@ def parse_json(row: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
     return out
 
 
+def evidence_select(conn: sqlite3.Connection, table: str) -> str:
+    """`*` plus `evidence_kind` (backtest | forward | replay | ...), using the research-data catalog rule.
+
+    Every row stays visible; the label only says what kind of evidence it is."""
+    from app.internal_read_v1.research_data import CATALOG_BY_NAME
+
+    spec = CATALOG_BY_NAME.get(table)
+    cols = columns(conn, table)
+    if spec is None or not cols or not set(spec.evidence_columns) <= cols:
+        return "*, 'unclassified' AS evidence_kind"
+    return f"*, ({spec.evidence_sql}) AS evidence_kind"
+
+
 def envelope(section: str, **payload: Any) -> dict[str, Any]:
     return {"contract": CONTRACT, "section": section, "generated_at": generated_at(), **payload}
 
