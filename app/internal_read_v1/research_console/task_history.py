@@ -32,6 +32,14 @@ def _history(conn: sqlite3.Connection, task: dict[str, Any], *, admin: bool, ten
             if "summary_json" in row:
                 row["summary"] = row.pop("summary_json")
         return page
+    if task_id == "research_publisher":
+        names = columns(conn, "research_publications")
+        picked = [name for name in task["history_columns"] if name in names]
+        return paged(
+            conn, table="research_publications", tenant_id=tenant_id, order="received_at DESC",
+            limit=limit, offset=offset, time_column="received_at", stale_after_hours=48,
+            select=", ".join(picked) or "id",
+        )
     if task_id in LOOPS:
         picked = [name for name in task["history_columns"] if name in columns(conn, "loop_heartbeats")]
         return paged(

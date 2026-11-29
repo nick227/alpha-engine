@@ -759,12 +759,17 @@ async def _lifespan(app: FastAPI):
     app.state.service = svc
     from app.jobs.scheduler import get_scheduler
 
+    from app.internal_read_v1.research_console.task_control import load_controls
+
+    load_controls(db)
     scheduler = get_scheduler(db_path=db)
+    app.state.daily_scheduler = scheduler
     if scheduler.is_enabled():
         scheduler.start()
     from app.jobs.live_bars import LiveBarsScheduler
 
     live_bars = LiveBarsScheduler(db)
+    app.state.live_bars_scheduler = live_bars
     if live_bars.is_enabled():
         live_bars.start()
     try:

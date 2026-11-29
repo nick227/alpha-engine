@@ -67,7 +67,7 @@ def _results(pairs: tuple[tuple[str, str], ...]) -> list[dict[str, str]]:
 
 def _task(task_id: str, schedule: str, *, enabled: bool, present: bool, last_run: str | None,
           last_result: str | None, total: int | None, stale_hours: float, results: list[dict[str, str]],
-          history_table: str, history_columns: list[str]) -> dict[str, Any]:
+          history_table: str, history_columns: list[str], controllable: bool = False) -> dict[str, Any]:
     if not present:
         status = "unavailable"
     elif not enabled:
@@ -84,6 +84,8 @@ def _task(task_id: str, schedule: str, *, enabled: bool, present: bool, last_run
         "last_result": last_result,
         "total_runs": total,
         "dataset_status": status,
+        "enabled": enabled,
+        "controllable": controllable,
         "results": results,
         "history_table": history_table,
         "history_columns": history_columns,
@@ -128,7 +130,7 @@ def _pipeline(conn: sqlite3.Connection, *, admin: bool) -> dict[str, Any]:
         columns_out += ["host", "pid", "db_path"]
     return _task(
         "daily_pipeline", _daily(_hour("ALPHA_SCHEDULER_UTC_HOUR", 21)), enabled=_flag("ALPHA_SCHEDULER_ENABLED"),
-        present=True, last_run=last_run, last_result=last_result, total=None, stale_hours=48,
+        present=True, last_run=last_run, last_result=last_result, total=None, stale_hours=48, controllable=admin,
         results=_results((("price_bars", "market"), ("discovery_candidates", "discovery"), ("predictions", "predictions"), ("consensus_signals", "consensus"))),
         history_table="pipeline-status", history_columns=columns_out,
     )
@@ -143,7 +145,7 @@ def _live_bars(conn: sqlite3.Connection, *, admin: bool) -> dict[str, Any]:
         columns_out += ["free_mb", "min_free_mb"]
     return _task(
         "live_bars", _daily(_hour("ALPHA_LIVE_BARS_UTC_HOUR", 22)), enabled=_flag("ALPHA_LIVE_BARS_ENABLED"),
-        present=True, last_run=None if record is None else record.get("finished_at") or record.get("started_at"),
+        present=True, controllable=admin, last_run=None if record is None else record.get("finished_at") or record.get("started_at"),
         last_result=None if record is None else record.get("state"), total=None, stale_hours=48,
         results=_results((("price_bars", "market"),)), history_table="live-bars-status", history_columns=columns_out,
     )
@@ -188,9 +190,11 @@ def _loop(conn: sqlite3.Connection, name: str, *, admin: bool, tenant_id: str) -
 
 
 def catalog(conn: sqlite3.Connection, *, admin: bool, tenant_id: str = "default") -> list[dict[str, Any]]:
+    from app.internal_read_v1.research_console.task_publisher import publisher_task
+
     tasks = [_lifecycle_stage(conn, stage, hours, results, admin=admin) for stage, hours, results in LIFECYCLE]
-    tasks.append(_pipeline(conn, admin=admin))
-    tasks.append(_live_bars(conn, admin=admin))
+    tasks.append(publisher_task(conn, admin=admin, tenant_id=tenant_id))
+    tasks.extend((_pipeline(conn, admin=admin), _live_bars(conn, admin=admin)))
     tasks.extend(_loop(conn, name, admin=admin, tenant_id=tenant_id) for name in LOOPS)
     return tasks
 

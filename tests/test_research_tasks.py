@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 
+from app.internal_read_v1.research_console.task_control import set_task_enabled
 from app.internal_read_v1.research_console.task_history import build_task
 from app.internal_read_v1.research_console.tasks import build_tasks
 
@@ -50,7 +52,8 @@ def test_tasks_read_lifecycle_runs_and_scheduler_status(tmp_path, monkeypatch):
     body = build_tasks(conn, admin=False)
     by_id = {task["id"]: task for task in body["tasks"]}
     assert [task["id"] for task in body["tasks"]] == [
-        "market_data", "discovery", "predictions", "evaluation", "daily_pipeline", "live_bars", "live", "replay", "optimizer",
+        "market_data", "discovery", "predictions", "evaluation", "research_publisher",
+        "daily_pipeline", "live_bars", "live", "replay", "optimizer",
     ]
     assert by_id["discovery"]["dataset_status"] == "current"
     assert by_id["discovery"]["last_result"] == "succeeded"
@@ -65,7 +68,10 @@ def test_tasks_read_lifecycle_runs_and_scheduler_status(tmp_path, monkeypatch):
     assert by_id["replay"]["dataset_status"] == "current"
     assert by_id["replay"]["results"][0]["section"] == "events"
     assert by_id["optimizer"]["dataset_status"] == "inactive"
-    assert "host" not in by_id["daily_pipeline"]
+    assert by_id["daily_pipeline"]["controllable"] is False
+    assert by_id["research_publisher"]["schedule"] == "every 30 minutes"
+    assert by_id["research_publisher"]["dataset_status"] == "unavailable"
+    assert by_id["research_publisher"]["controllable"] is False
 
     member = build_task(conn, "daily_pipeline", admin=False)
     assert member["runs"]["rows"][0]["state"] == "succeeded"
@@ -79,6 +85,7 @@ def test_tasks_read_lifecycle_runs_and_scheduler_status(tmp_path, monkeypatch):
     replay = build_task(conn, "replay", admin=False)
     assert "notes" not in replay["runs"]["rows"][0]
     assert build_task(conn, "replay", admin=True)["runs"]["rows"][0]["notes"] == "host=secret"
+    assert build_task(conn, "daily_pipeline", admin=True)["task"]["controllable"] is True
     assert build_task(conn, "not_a_task") is None
 
 
@@ -90,3 +97,41 @@ def test_missing_lifecycle_table_is_unavailable():
     assert discovery["dataset_status"] == "unavailable"
     assert discovery["total_runs"] is None
     assert discovery["schedule"].startswith("daily after ")
+
+
+def test_publisher_uses_publication_rows_and_only_supported_tasks_toggle(tmp_path, monkeypatch):
+    now = datetime.now(timezone.utc).isoformat()
+    db = tmp_path / "alpha.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        """CREATE TABLE research_publications (
+          id TEXT, tenant_id TEXT, received_at TEXT, market_date TEXT, status TEXT, run_status TEXT, strategy_key TEXT
+        )"""
+    )
+    conn.execute(
+        "INSERT INTO research_publications VALUES ('pub_1', 'default', ?, '2026-11-27', 'accepted', 'HEALTHY', 'trend')",
+        (now,),
+    )
+    conn.commit()
+    task = next(item for item in build_tasks(conn, admin=False)["tasks"] if item["id"] == "research_publisher")
+    assert task["dataset_status"] == "current"
+    assert task["last_result"] == "HEALTHY"
+    assert task["total_runs"] == 1
+    assert task["results"] == [{"dataset": "research_publications", "section": ""}]
+    assert build_task(conn, "research_publisher")["runs"]["rows"][0]["strategy_key"] == "trend"
+
+    class Scheduler:
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+    app = type("App", (), {"state": type("State", (), {})()})()
+    app.state.daily_scheduler = Scheduler()
+    monkeypatch.delenv("ALPHA_SCHEDULER_ENABLED", raising=False)
+    assert set_task_enabled(app, "research_publisher", False, db_path=str(db)) is False
+    assert set_task_enabled(app, "daily_pipeline", True, db_path=str(db)) is True
+    assert os.environ["ALPHA_SCHEDULER_ENABLED"] == "true"
+    assert app.state.daily_scheduler.started is True
+    assert json.loads((tmp_path / "task-controls.json").read_text())["ALPHA_SCHEDULER_ENABLED"] is True
