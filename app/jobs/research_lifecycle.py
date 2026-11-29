@@ -257,6 +257,43 @@ def completion(conn: sqlite3.Connection, session: str | None) -> dict[str, Any]:
     return {"market_session": session, "complete": all(s["succeeded"] for s in stages.values()), "stages": stages}
 
 
+def lifecycle_qualification(conn: sqlite3.Connection, *, run_id: str | None, now: datetime,
+                            max_age_hours: int = 72) -> list[str]:
+    """Suppression reasons from verified lifecycle completion (empty = the lifecycle qualifies).
+
+    Used by the recommendation gate in place of the legacy pipeline's prediction_jobs record:
+    the latest recorded session must have all stages succeeded, must not be behind the market,
+    its predictions stage must have produced `run_id`, and its evaluation (which writes the
+    evidence-gated consensus) must have finished within `max_age_hours`.
+    """
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'research_runs'").fetchone() is None:
+        return ["LIFECYCLE_UNAVAILABLE"]
+    row = conn.execute("SELECT MAX(market_session) FROM research_runs WHERE stage = 'evaluation' "
+                       "AND state = 'succeeded'").fetchone()
+    session = row[0] if row else None
+    if not session or not completion(conn, session)["complete"]:
+        return ["LIFECYCLE_INCOMPLETE"]
+    reasons: list[str] = []
+    market = market_session(conn)
+    if market and market > session:
+        reasons.append("LIFECYCLE_BEHIND_MARKET")
+    pred = conn.execute("SELECT summary_json FROM research_runs WHERE stage = 'predictions' AND state = 'succeeded' "
+                        "AND market_session = ? ORDER BY started_at DESC LIMIT 1", (session,)).fetchone()
+    produced = json.loads(pred[0] or "{}").get("run_id") if pred else None
+    if not run_id or produced != run_id:
+        reasons.append("LIFECYCLE_RUN_MISMATCH")
+    ev = conn.execute("SELECT finished_at FROM research_runs WHERE stage = 'evaluation' AND state = 'succeeded' "
+                      "AND market_session = ? ORDER BY started_at DESC LIMIT 1", (session,)).fetchone()
+    try:
+        finished = datetime.fromisoformat(str(ev[0]).replace("Z", "+00:00"))
+        fresh = 0 <= (now - finished).total_seconds() <= max_age_hours * 3600
+    except (TypeError, ValueError):
+        fresh = False
+    if not fresh:
+        reasons.append("LIFECYCLE_STALE")
+    return reasons
+
+
 def report(db: str, *, history: int = 40) -> dict[str, Any]:
     """Read-only lifecycle report: completion of the latest session, recent history, storage."""
     conn = sqlite3.connect(f"file:{Path(db).resolve()}?mode=ro", uri=True)

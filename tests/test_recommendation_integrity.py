@@ -13,6 +13,29 @@ from app.internal_read_v1 import intelligence_read
 from app.internal_read_v1.api_routes import router
 
 
+def _session(now):
+    d = now.date()
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+def _complete_lifecycle(conn, now, *, run_id, states=None, session=None):
+    from app.jobs import research_lifecycle as lc
+    import json as _json
+
+    lc.ensure_schema(conn)
+    session = session or _session(now)
+    for i, stage in enumerate(lc.STAGE_NAMES):
+        state = (states or {}).get(stage, 'succeeded')
+        summary = {'run_id': run_id} if stage == 'predictions' else {}
+        conn.execute("INSERT INTO research_runs (id, cycle_id, stage, market_session, utc_day, attempt, state, "
+                     "started_at, finished_at, summary_json) VALUES (?,?,?,?,?,1,?,?,?,?)",
+                     (f"rr_{stage}_{i}_{run_id}", 'c', stage, session, now.date().isoformat(), state,
+                      (now + timedelta(seconds=i)).isoformat(), (now + timedelta(seconds=i)).isoformat(),
+                      _json.dumps(summary)))
+
+
 @pytest.fixture
 def warehouse(monkeypatch):
     conn = sqlite3.connect(":memory:", check_same_thread=False)
@@ -21,8 +44,8 @@ def warehouse(monkeypatch):
         CREATE TABLE price_bars(tenant_id TEXT,ticker TEXT,timeframe TEXT,timestamp TEXT,
                                 open REAL,high REAL,low REAL,close REAL,volume REAL);
         CREATE TABLE predictions(tenant_id TEXT,ticker TEXT,timestamp TEXT,run_id TEXT);
-        CREATE TABLE ranking_snapshots(tenant_id TEXT,ticker TEXT,timestamp TEXT,score REAL);
-        CREATE TABLE consensus_signals(tenant_id TEXT,ticker TEXT,created_at TEXT,p_final REAL);
+        CREATE TABLE ranking_snapshots(id TEXT,tenant_id TEXT,ticker TEXT,timestamp TEXT,score REAL);
+        CREATE TABLE consensus_signals(idempotency_key TEXT,tenant_id TEXT,ticker TEXT,created_at TEXT,p_final REAL);
         CREATE TABLE candidate_queue(tenant_id TEXT,ticker TEXT,status TEXT);
         CREATE TABLE prediction_jobs(id TEXT,tenant_id TEXT,job_type TEXT,started_at TEXT,
                                      completed_at TEXT,status TEXT,run_id TEXT);
@@ -42,13 +65,15 @@ def warehouse(monkeypatch):
     for ticker in tickers:
         conn.execute("INSERT INTO price_bars VALUES (?,?,?,?,?,?,?,?,?)", ('default',ticker,'1d',ts,1.5,1.6,1.4,1.5,2e6))
         conn.execute("INSERT INTO predictions VALUES (?,?,?,?)", ('default',ticker,ts,'run'))
-        conn.execute("INSERT INTO ranking_snapshots VALUES (?,?,?,?)", ('default',ticker,ts,0.8))
-        conn.execute("INSERT INTO consensus_signals VALUES (?,?,?,?)", ('default',ticker,ts,0.8))
+        key = f"{gates.VALIDATED_CONSENSUS_PREFIX}{ticker}:7d:s"
+        conn.execute("INSERT INTO ranking_snapshots VALUES (?,?,?,?,?)", (key,'default',ticker,ts,0.8))
+        conn.execute("INSERT INTO consensus_signals VALUES (?,?,?,?,?)", (key,'default',ticker,ts,0.8))
         conn.execute("INSERT INTO candidate_queue VALUES (?,?,?)", ('default',ticker,'admitted'))
     conn.execute("INSERT INTO prediction_runs VALUES (?,?,?,?,?,?,?,?,?)",
                  ('run','default','1d',ts,ts,ts,ts,ts,'NORMAL'))
     conn.execute("INSERT INTO prediction_jobs VALUES (?,?,?,?,?,?,?)",
-                 ('job','default','run_queue',ts,ts,'success','run'))
+                 ('job','default','run_queue',ts,ts,'failed','run'))  # legacy record no longer gates
+    _complete_lifecycle(conn, now, run_id='run')
     recs._ensure_table(conn)
     # Existing materialization establishes breadth for the health read model.
     for ticker in tickers:
@@ -189,18 +214,45 @@ def test_missing_price_is_not_low_risk(warehouse, client):
     assert quality['actionable'] is False
 
 
-@pytest.mark.parametrize('status', ['failed', 'running', 'unknown'])
-def test_job_failure_overrides_derived_healthy_status(warehouse, client, status):
-    warehouse.execute('UPDATE prediction_jobs SET status=?', (status,))
+@pytest.mark.parametrize('stage,state', [('discovery', 'failed'), ('evaluation', 'running'),
+                                         ('predictions', 'blocked')])
+def test_incomplete_lifecycle_overrides_derived_healthy_status(warehouse, client, stage, state):
+    warehouse.execute('UPDATE research_runs SET state=? WHERE stage=?', (state, stage))
     body = client.get('/api/recommendations/latest').json()
-    assert 'PREDICTION_JOB_NOT_SUCCESSFUL' in body['suppressionReasons']
+    assert 'LIFECYCLE_INCOMPLETE' in body['suppressionReasons']
     assert all(not r['actionable'] for r in body['recommendations'])
 
 
-def test_missing_job_is_unknown_not_success(warehouse, client):
-    warehouse.execute('DELETE FROM prediction_jobs')
+def test_missing_lifecycle_is_unknown_not_success(warehouse, client):
+    warehouse.execute('DROP TABLE research_runs')
     assert client.get('/api/recommendations/best').status_code == 503
-    assert 'PREDICTION_JOB_UNAVAILABLE' in client.get('/api/recommendations/latest').json()['suppressionReasons']
+    assert 'LIFECYCLE_UNAVAILABLE' in client.get('/api/recommendations/latest').json()['suppressionReasons']
+
+
+def test_lifecycle_must_have_produced_the_scored_run(warehouse, client):
+    warehouse.execute("UPDATE research_runs SET summary_json='{\"run_id\": \"other\"}' WHERE stage='predictions'")
+    assert 'LIFECYCLE_RUN_MISMATCH' in client.get('/api/recommendations/latest').json()['suppressionReasons']
+
+
+def test_stale_lifecycle_does_not_qualify(warehouse, client):
+    warehouse.execute("UPDATE research_runs SET finished_at='2020-01-01T00:00:00+00:00' WHERE stage='evaluation'")
+    assert 'LIFECYCLE_STALE' in client.get('/api/recommendations/latest').json()['suppressionReasons']
+
+
+def test_lifecycle_behind_the_market_does_not_qualify(warehouse, client):
+    # the market reference (SPY) has a newer session than the last completed cycle
+    warehouse.execute("INSERT INTO price_bars VALUES ('default','SPY','1d','2026-11-27T00:00:00+00:00',1,1,1,1,1)")
+    warehouse.execute("UPDATE research_runs SET market_session='2026-11-26'")
+    assert 'LIFECYCLE_BEHIND_MARKET' in client.get('/api/recommendations/latest').json()['suppressionReasons']
+
+
+def test_unvalidated_consensus_never_qualifies_a_symbol(warehouse):
+    warehouse.execute("UPDATE consensus_signals SET idempotency_key='legacy:T0' WHERE ticker='T0'")
+    warehouse.execute("UPDATE ranking_snapshots SET id='legacy:T0' WHERE ticker='T0'")
+    q = gates.recommendation_quality(warehouse, tenant_id='default', ticker='T0')
+    assert {'SYMBOL_CONSENSUS_NOT_VALIDATED', 'SYMBOL_RANKING_NOT_VALIDATED'} <= set(q['suppressionReasons'])
+    assert q['actionable'] is False
+    assert gates.recommendation_quality(warehouse, tenant_id='default', ticker='T1')['actionable'] is True
 
 
 def test_stale_intraday_quote_cannot_borrow_daily_price_freshness(warehouse, client):
@@ -236,7 +288,7 @@ def test_source_selection_uses_time_not_iso_text_order(warehouse):
     new = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
     warehouse.execute('UPDATE ranking_snapshots SET timestamp=?,score=0.1', (old,))
     warehouse.execute('UPDATE consensus_signals SET created_at=?,p_final=0.1', (old,))
-    warehouse.execute("INSERT INTO ranking_snapshots VALUES ('default','T0',?,0.9)", (new,))
-    warehouse.execute("INSERT INTO consensus_signals VALUES ('default','T0',?,0.9)", (new,))
+    warehouse.execute("INSERT INTO ranking_snapshots VALUES ('daily_consensus/v1:T0:n','default','T0',?,0.9)", (new,))
+    warehouse.execute("INSERT INTO consensus_signals VALUES ('daily_consensus/v1:T0:n','default','T0',?,0.9)", (new,))
     assert recs._latest_rankings(warehouse,tenant_id='default')['T0'] == 0.9
     assert recs._latest_consensus(warehouse,tenant_id='default')['T0'] == 0.9
