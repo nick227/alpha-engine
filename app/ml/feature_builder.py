@@ -47,12 +47,37 @@ class FeatureBuilder:
         dumps_root: str | Path = "data/raw_dumps",
         tenant_id: str = "default",
         factors_path: str = "config/factors.yaml",
+        *,
+        strict: bool = False,
+        max_bar_age_days: int = 5,
+        fred_source: str = "auto",
+        fred_max_age_days: dict[str, int] | None = None,
     ) -> None:
+        """strict=True is the production-inference mode: the database is opened read-only (it must
+        exist), one bar per session (canonical row wins), and a value is missing — never stale —
+        when its latest bar is more than `max_bar_age_days` before the effective date or its FRED
+        observation is older than `fred_max_age_days[series]` (default 10). Training keeps
+        strict=False and its historical behaviour.
+
+        fred_source: "parquet" (FRED dump files), "db" (macro_series table), or "auto"
+        (parquet when the dump exists, else macro_series)."""
+        if fred_source not in ("auto", "parquet", "db"):
+            raise ValueError(f"fred_source must be auto|parquet|db, got {fred_source!r}")
         self.db_path = Path(db_path)
         self.dumps_root = Path(dumps_root)
         self.tenant_id = tenant_id
-        self.conn = sqlite3.connect(str(self.db_path))
+        self.strict = bool(strict)
+        self.max_bar_age_days = int(max_bar_age_days)
+        self.fred_source = fred_source
+        self.fred_max_age_days = {k.upper(): int(v) for k, v in (fred_max_age_days or {}).items()}
+        if self.strict:
+            if not self.db_path.is_file():
+                raise FileNotFoundError(f"inference database not found: {self.db_path}")
+            self.conn = sqlite3.connect(f"file:{self.db_path.resolve()}?mode=ro", uri=True)
+        else:
+            self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
+        self._db_fred: dict[str, pd.DataFrame | None] = {}
         self.config: FactorConfig = load_factor_config(factors_path)
         # In-memory bar cache: {symbol: sorted DataFrame} populated by prefetch_bars()
         self._bars_cache: dict[str, pd.DataFrame] = {}
@@ -231,8 +256,8 @@ class FeatureBuilder:
             sub = df.loc[:cutoff]          # O(log n) with sorted DatetimeIndex
             if sub.empty:
                 return None
-            sliced = sub.iloc[-need:]
-            return sliced.reset_index()    # bring timestamp back as column
+            sliced = sub.iloc[-(need * 2 if self.strict else need):].reset_index()
+            return self._strict_bars(sliced, effective, need) if self.strict else sliced
 
         # DB fallback (used when prefetch_bars was not called)
         rows = self.conn.execute(
@@ -243,18 +268,35 @@ class FeatureBuilder:
               AND DATE(timestamp) <= ?
             ORDER BY timestamp DESC LIMIT ?
             """,
-            (self.tenant_id, symbol, effective.isoformat(), need),
+            (self.tenant_id, symbol, effective.isoformat(), need * 2 if self.strict else need),
         ).fetchall()
 
         if not rows:
             return None
 
         df = pd.DataFrame([dict(r) for r in rows])
+        raw_ts = df["timestamp"].astype(str)
         df["timestamp"] = pd.to_datetime(df["timestamp"], format="ISO8601", utc=True)
+        df["_canonical"] = raw_ts.str.endswith("T00:00:00+00:00")
         df = df.sort_values("timestamp").reset_index(drop=True)
         for col in ("open", "high", "low", "close", "volume"):
             df[col] = pd.to_numeric(df[col], errors="coerce")
-        return df
+        if self.strict:
+            return self._strict_bars(df, effective, need)
+        return df.drop(columns=["_canonical"])
+
+    def _strict_bars(self, df: pd.DataFrame, effective: date, need: int) -> Optional[pd.DataFrame]:
+        """One bar per weekday session (canonical timestamp preferred); None when the latest bar is stale."""
+        df = df.copy()
+        df["_d"] = df["timestamp"].dt.date
+        if "_canonical" not in df.columns:
+            df["_canonical"] = True
+        df = df[pd.to_datetime(df["_d"]).dt.weekday < 5]
+        df = (df.sort_values(["_d", "_canonical"]).drop_duplicates("_d", keep="last")
+                .sort_values("timestamp").reset_index(drop=True))
+        if df.empty or (effective - df["_d"].iloc[-1]).days > self.max_bar_age_days:
+            return None
+        return df.drop(columns=["_d", "_canonical"]).iloc[-need:].reset_index(drop=True)
 
     # ── FRED macro ───────────────────────────────────────────────────────────
 
@@ -267,24 +309,14 @@ class FeatureBuilder:
         transform: str,
     ) -> Optional[float]:
         effective = as_of - timedelta(days=lag)
-        path = self.dumps_root / "fred" / f"{series}.parquet"
-
-        if not path.exists():
+        df = self._fred_frame(series)
+        if df is None:
             return None
-
-        cache_key = str(path)
-        if cache_key not in _fred_cache:
-            try:
-                df = pd.read_parquet(path)
-                df["_date"] = pd.to_datetime(df["date"]).dt.date
-                _fred_cache[cache_key] = df
-            except Exception:
-                return None
-
-        df = _fred_cache[cache_key]
         sub = df[df["_date"] <= effective].sort_values("_date")
 
         if sub.empty:
+            return None
+        if self.strict and (effective - sub["_date"].iloc[-1]).days > self.fred_max_age_days.get(series.upper(), 10):
             return None
 
         vals = sub["value"].tolist()
@@ -300,6 +332,36 @@ class FeatureBuilder:
             return float((curr - prior) / abs(prior)) if prior != 0 else None
 
         return None
+
+    def _fred_frame(self, series: str) -> Optional[pd.DataFrame]:
+        """FRED observations as a frame with `_date` and `value`, from the dump or macro_series."""
+        path = self.dumps_root / "fred" / f"{series}.parquet"
+        if self.fred_source in ("auto", "parquet") and path.exists():
+            cache_key = str(path)
+            if cache_key not in _fred_cache:
+                try:
+                    df = pd.read_parquet(path)
+                    df["_date"] = pd.to_datetime(df["date"]).dt.date
+                    _fred_cache[cache_key] = df
+                except Exception:
+                    return None
+            return _fred_cache[cache_key]
+        if self.fred_source == "parquet":
+            return None
+        if series not in self._db_fred:
+            try:
+                rows = self.conn.execute(
+                    "SELECT date, value FROM macro_series WHERE series_id = ? ORDER BY date", (series.upper(),)
+                ).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            if rows:
+                df = pd.DataFrame([tuple(r) for r in rows], columns=["date", "value"])
+                df["_date"] = pd.to_datetime(df["date"]).dt.date
+                self._db_fred[series] = df
+            else:
+                self._db_fred[series] = None
+        return self._db_fred[series]
 
     # ── Cleanup ──────────────────────────────────────────────────────────────
 

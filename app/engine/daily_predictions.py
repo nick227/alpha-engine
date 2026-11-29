@@ -12,6 +12,8 @@ over the active universe, after the market-data refresh. Each prediction is forw
 * entry rule (used by evaluation): the first session close *after* publication, so the
   outcome window starts after the prediction exists; horizons 1d/7d/30d = 1/5/21 sessions;
 * strategies whose inputs only exist intraday are skipped and reported as unsupported;
+* ML rows run only when a passed-gate model inside the row's age limit exists; the model is
+  stored under the training tenant, its features come from production bars (strict FeatureBuilder);
 * no forecast series: none of these strategies emits a magnitude, so writing one would invent it.
 
     python -m app.engine.daily_predictions --once [--dry-run]
@@ -49,12 +51,11 @@ UNSUPPORTED_DAILY = {
     "baseline_momentum": "needs the intraday short_trend input",
     "technical_vol_expansion_continuation": "needs the intraday continuation slope",
     "text_mra": "needs news events and intraday reaction metrics",
-    "ml_factor": "inference is restored separately (MR 6)",
     "earnings_drift": "needs an earnings event feed",
 }
 SUPPORTED_DAILY = {
     "technical_rsi_reversion", "technical_bollinger_reversion", "technical_range_breakout_continuation",
-    "technical_vol_crush_reversion", "cross_asset_relative_strength",
+    "technical_vol_crush_reversion", "cross_asset_relative_strength", "ml_factor",
 }
 
 
@@ -82,6 +83,24 @@ def load_strategy_rows(conn: sqlite3.Connection) -> tuple[list[StrategyConfig], 
             runnable.append(StrategyConfig(id=sid, name=name, version=version, strategy_type=stype, mode=MODE,
                                            config={**cfg, "_registered_tenant": tenant}, active=True))
     return runnable, skipped
+
+
+def _ml_models_available(db_path: str, strategies: list[StrategyConfig]) -> tuple[list[StrategyConfig], list[dict]]:
+    """ML rows run only with a passed-gate model inside their age limit (the gate is never relaxed)."""
+    from app.ml.predict import _load_latest_model
+
+    keep, skipped = [], []
+    for s in strategies:
+        if s.strategy_type != "ml_factor":
+            keep.append(s)
+            continue
+        tenant = str(s.config.get("tenant_id") or os.getenv("ML_MODEL_TENANT") or "ml_train")
+        max_age = int(s.config.get("max_model_age_days", 30))
+        if _load_latest_model(Path(db_path), tenant, s.config["horizon"], max_age) is None:
+            skipped.append({"id": s.id, "reason": f"no passed-gate {s.config['horizon']} model within {max_age} days"})
+        else:
+            keep.append(s)
+    return keep, skipped
 
 
 def _load_bars(conn: sqlite3.Connection, tickers: list[str], latest: str) -> dict[str, pd.DataFrame]:
@@ -279,6 +298,8 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
             report = require_fresh(conn, tiers=["macro", "active"], today=today)
             latest = report["reference"]["latest_session"]
             strategies, skipped = load_strategy_rows(conn)
+            strategies, ml_skipped = _ml_models_available(db_path, strategies)
+            skipped += ml_skipped
             tickers = [t for t in resolve_universe(conn).get("active", []) if not t.startswith("^")]
             rows, stats = predict(conn, latest=latest, tickers=tickers, strategies=strategies,
                                   published_at=published_at, run_id=run_id)

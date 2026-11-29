@@ -911,3 +911,14 @@ def api_research_data_freshness() -> dict[str, Any]:
     from app.market_data.freshness import build_report
 
     return _research_data_call(lambda conn: build_report(conn))
+
+
+@router.get("/research-data/ml-readiness")
+def api_research_data_ml_readiness(tickers: str | None = None) -> dict[str, Any]:
+    """Newest passed-gate model per horizon: age vs expiration gate, and strict production feature coverage."""
+    from app.internal_read_v1.research_data import db_path
+    from app.ml.inference_readiness import readiness
+    from app.research_publication.live_universe import live_universe
+
+    wanted = [t.strip().upper() for t in tickers.split(",") if t.strip()][:50] if tickers else live_universe()
+    return readiness(db_path(), tickers=wanted)

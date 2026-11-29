@@ -104,3 +104,24 @@ Consensus (`consensus_signals`, `daily_consensus/v1:<ticker>:<horizon>:<session>
 recommendations are rebuilt on read from rankings/consensus and stay behind
 `recommendation_quality`, which also requires a successful legacy `prediction_jobs` run_queue;
 this module does not satisfy or bypass that gate.
+
+## ML training / inference separation
+
+| | Training (local research warehouse) | Inference (Railway) |
+|---|---|---|
+| Models | written to `ml_models`, tenant `ml_train` | read from `ml_models`, tenant `ml_train` (`ML_MODEL_TENANT`), read-only |
+| Feature prices | `price_bars` tenant `ml_train` (31.9 M rows, local only) | `price_bars` tenant `default` (`ML_FEATURE_TENANT`), kept current by `market_data` |
+| FRED | parquet dumps (`data/raw_dumps/fred`) | `macro_series` (`fred_source=auto` uses a dump when present) |
+| FeatureBuilder | `strict=False` (unchanged) | `strict=True`: read-only `mode=ro`, must exist; one bar per session; a value is *missing* when its bar is > 5 days or its FRED observation is older than the cadence limit before the effective date |
+
+`MLPredictor` now takes its database from `ALPHA_DB_PATH` (the old cwd-relative default would have
+made SQLite create an empty `/app/data/alpha.db` on Railway) and its factor config from the repo.
+The 30-day model age gate and the strategy's coverage floor are unchanged. The daily prediction
+runner includes `ml_factor` rows only when a passed-gate model inside the row's age limit exists,
+and otherwise reports `no passed-gate <h> model within <n> days`.
+
+`GET /api/research-data/ml-readiness` / `python -m app.ml.inference_readiness`: newest passed-gate
+model per horizon, age vs gate, and model-feature coverage per ticker with the strict builder.
+Measured 2026-11-29 on refreshed data (live universe): **7d** — 19/19 model features for 10/10
+tickers (was 0 while features read the removed `ml_train` bars), blocked only by expiry (230 days
+vs 30); **1d** — 14/19 (five `opt_*` option features have no feed on Railway), and expired.

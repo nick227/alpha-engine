@@ -54,24 +54,32 @@ class MLPredictor(StrategyBase):
     def __init__(
         self,
         config: StrategyConfig,
-        db_path: str | Path = "data/alpha.db",
+        db_path: str | Path | None = None,
         dumps_root: str | Path = "data/raw_dumps",
         min_feature_coverage: float = 0.8,
         max_model_age_days: int = 30,
-        factors_path: str = "config/factors.yaml",
+        factors_path: str | None = None,
     ) -> None:
         super().__init__(config)
+        factors_path = factors_path or str(Path(__file__).resolve().parents[2] / "config" / "factors.yaml")
         cfg_dict = config.config or {}
-        self._db_path = Path(db_path)
-        # Training pipeline writes models/rows under `ml_train` by default; allow override per strategy.
-        self._tenant_id = str(cfg_dict.get("tenant_id") or os.getenv("ML_TENANT_ID") or "ml_train")
+        # Production database unless told otherwise; never a cwd-relative file sqlite would create.
+        self._db_path = Path(db_path or os.getenv("ALPHA_DB_PATH") or "data/alpha.db")
+        # Training/inference separation: models are *stored* under the training tenant, but inference
+        # features are built from the production market data (default tenant), never from training bars.
+        self._tenant_id = str(cfg_dict.get("tenant_id") or os.getenv("ML_MODEL_TENANT")
+                              or os.getenv("ML_TENANT_ID") or "ml_train")
+        self._feature_tenant_id = str(cfg_dict.get("feature_tenant_id") or os.getenv("ML_FEATURE_TENANT") or "default")
         self._min_coverage = float(cfg_dict.get("min_feature_coverage", min_feature_coverage))
         self._max_age_days = int(cfg_dict.get("max_model_age_days", max_model_age_days))
         self._fb = FeatureBuilder(
-            db_path=db_path,
+            db_path=self._db_path,
             dumps_root=dumps_root,
-            tenant_id=self._tenant_id,
+            tenant_id=self._feature_tenant_id,
             factors_path=factors_path,
+            strict=True,
+            fred_source="auto",
+            fred_max_age_days=_fred_max_age_days(),
         )
         # {horizon: (model_dict, loaded_at_datetime)}
         self._model_cache: dict[str, tuple[dict, datetime]] = {}
@@ -207,8 +215,10 @@ def _load_latest_model(
     horizon: str,
     max_age_days: int,
 ) -> Optional[dict]:
-    """Load the most recent passed-gate model for a horizon from the DB."""
-    conn = sqlite3.connect(str(db_path))
+    """Load the most recent passed-gate model for a horizon from the DB (read-only; never creates a file)."""
+    if not Path(db_path).is_file():
+        return None
+    conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
@@ -229,6 +239,19 @@ def _load_latest_model(
         return m
     finally:
         conn.close()
+
+
+def _fred_max_age_days() -> dict[str, int]:
+    """Per-series FRED age limits from config/market_data.yaml (cadence-aware), plus publication slack."""
+    try:
+        from app.market_data.config import fred_series, load_config
+
+        fcfg = load_config()["freshness"]
+        freq = {k.upper(): v for k, v in (fcfg.get("fred_frequency") or {}).items()}
+        ages = fcfg["fred_max_age_days"]
+        return {s: int(ages[freq.get(s, "daily")]) for s in fred_series()}
+    except Exception:
+        return {}
 
 
 def _std_deque(buf: deque) -> float:
