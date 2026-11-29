@@ -216,3 +216,20 @@ recommendations:
 - Unchanged: universe and price-coverage checks, fresh and HEALTHY latest 1d prediction run, per-symbol
   fresh price/prediction/ranking/consensus, run match, reference quote. Passing implies no probability
   and approves no execution; nothing here touches trading or broker paths.
+
+### Retraining result (2026-11-29, 7d horizon) — not deployed
+
+Warehouse refreshed through 2026-11-27; 81,165 session-only learning rows (35 symbols,
+2018-01 → 2026-11); 102 purged walk-forward folds, each benchmarked out of sample after an embargo.
+
+| | OOS rows | Hit rate | Always-up (same windows) | Mean IC | IC > 0 |
+|---|---|---|---|---|---|
+| Last 12 folds (deployment window) | 6,895 | 52.1% (Wilson low 50.9%) | 51.6% | 0.020 | 67% |
+| All 102 folds | 58,625 | 50.5% | 51.4% | 0.031 | 69% |
+| The 21 folds that passed the training gate | — | 49.8% | — | 0.036 | — |
+
+The newest model (`b20a0b70…`, trained 2026-05-24 → 2026-11-19) passed its own training gate but
+fails `oos_hit_rate_ci_above_always_up`; `export` refuses it and nothing was imported. ML inference
+stays inactive in production (the daily runner skips `ml-factor-v1`: no passed-gate model within 30
+days). The training gate alone does not predict out-of-sample skill (gate-passing folds scored below
+50%), which is why deployment depends on the walk-forward evidence.
