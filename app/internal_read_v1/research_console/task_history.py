@@ -26,6 +26,8 @@ def _produced(conn: sqlite3.Connection, stage: str, summary: Any) -> dict[str, A
         "predictions": ("predictions", "SELECT strategy_id, COUNT(*) FROM predictions WHERE run_id = ? GROUP BY 1"),
         "discovery": ("discovery_candidates", "SELECT strategy_type, COUNT(*) FROM discovery_candidates "
                                               "WHERE json_extract(metadata_json, '$.run_id') = ? GROUP BY 1"),
+        "ranges": ("price_range_forecasts", "SELECT horizon_sessions || ' sessions', COUNT(*) FROM price_range_forecasts "
+                                            "WHERE run_id = ? GROUP BY 1"),
     }
     if stage not in queries:
         return {"run_id": run_id}

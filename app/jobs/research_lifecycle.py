@@ -2,7 +2,7 @@
 
 One dependency-ordered cycle per market session, entirely from Railway-reachable sources:
 
-    market_data → discovery → predictions → evaluation
+    market_data → discovery → predictions → ranges → evaluation
 
 * **Order and dependencies.** A stage runs only when every earlier stage has succeeded for the
   same market session. ``market_data`` runs once per UTC day and determines the session (the
@@ -105,6 +105,12 @@ def _predictions(db: str) -> dict[str, Any]:
     return daily_predictions.run(db, trigger="lifecycle")
 
 
+def _ranges(db: str) -> dict[str, Any]:
+    from app.forecast import price_range
+
+    return price_range.run(db, trigger="lifecycle")
+
+
 def _evaluation(db: str) -> dict[str, Any]:
     from app.engine import forward_evaluation
 
@@ -115,6 +121,7 @@ STAGES: tuple[Stage, ...] = (
     Stage("market_data", _market_data, ("succeeded",)),
     Stage("discovery", _discovery, ("succeeded",)),
     Stage("predictions", _predictions, ("succeeded",)),
+    Stage("ranges", _ranges, ("succeeded",)),
     Stage("evaluation", _evaluation, ("succeeded",)),
 )
 STAGE_NAMES = tuple(s.name for s in STAGES)
@@ -128,6 +135,8 @@ def stage_status(stage: str, db: str) -> dict[str, Any] | None:
         from app.discovery.autonomous import read_status
     elif stage == "predictions":
         from app.engine.daily_predictions import read_status
+    elif stage == "ranges":
+        from app.forecast.price_range import read_status
     elif stage == "evaluation":
         from app.engine.forward_evaluation import read_status
     else:
