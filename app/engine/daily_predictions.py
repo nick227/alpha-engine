@@ -235,8 +235,21 @@ _COLUMNS = ("id", "tenant_id", "strategy_id", "scored_event_id", "ticker", "time
             "idempotency_key", "run_id", "prediction_id", "predicted_return")
 
 
+def data_cutoff(db_path: str, latest: str) -> str:
+    """When the feature session's bars entered the warehouse: the market-data refresh that ran after
+    that session. Falls back to the session date. (prediction_runs.ingress_end is read as the data
+    cutoff by run health: run creation minus ingress_end is the ingest latency.)"""
+    from app.jobs.market_data import read_status
+
+    rec = read_status(db_path) or {}
+    finished = str(rec.get("finished_at") or "")
+    if rec.get("state") in ("succeeded", "partial") and finished[:10] >= latest:
+        return finished
+    return latest
+
+
 def persist(conn: sqlite3.Connection, rows: list[dict[str, Any]], *, run_id: str, latest: str,
-            published_at: str) -> dict[str, int]:
+            published_at: str, ingress_end: str | None = None) -> dict[str, int]:
     """INSERT OR IGNORE on the (tenant, idempotency_key) unique index: one prediction per strategy,
     ticker and feature session, whatever the number of runs. Existing rows are never modified."""
     before = conn.total_changes
@@ -247,7 +260,7 @@ def persist(conn: sqlite3.Connection, rows: list[dict[str, Any]], *, run_id: str
     conn.execute(
         "INSERT OR IGNORE INTO prediction_runs (id, tenant_id, ingress_start, ingress_end, prediction_start, "
         "prediction_end, timeframe, created_at, regime) VALUES (?, ?, ?, ?, ?, ?, '1d', ?, NULL)",
-        (run_id, TENANT, latest, latest, published_at, published_at, published_at))
+        (run_id, TENANT, latest, ingress_end or latest, published_at, published_at, published_at))
     return {"inserted": inserted, "duplicates_ignored": len(rows) - inserted}
 
 
@@ -312,7 +325,8 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
                 _require_schema(conn)
                 conn.execute("BEGIN IMMEDIATE")
                 try:
-                    rec["persisted"] = persist(conn, rows, run_id=run_id, latest=latest, published_at=published_at)
+                    rec["persisted"] = persist(conn, rows, run_id=run_id, latest=latest, published_at=published_at,
+                                               ingress_end=data_cutoff(db_path, latest))
                     conn.execute("COMMIT")
                 except Exception:
                     conn.execute("ROLLBACK")
