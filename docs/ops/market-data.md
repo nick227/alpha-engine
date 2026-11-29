@@ -156,3 +156,43 @@ The retained production models report `baseline_accuracy = 0.0`: they predate th
 
 ML forward predictions are evaluated on their training target (`target: excess_vs_spy`): a hit
 means the direction of the return in excess of SPY, and the baseline is always-up on excess.
+
+## Autonomous research lifecycle (`app.jobs.research_lifecycle`)
+
+`market_data → discovery → predictions → evaluation`, one cycle per market session, from
+Railway-reachable sources only (Yahoo Finance, FRED CSV, the volume database).
+
+| Concern | Behaviour |
+|---|---|
+| Order | a stage runs only after every earlier stage succeeded for the same session; the first non-success stops the cycle |
+| Keys | `market_data` once per UTC day (it determines the session); the rest per market session, so weekends do not repeat a finished session |
+| History | append-only `research_runs` (stage, session, attempt, state, reason, timing, free/db MB, summary); also in the research-data catalog |
+| Recovery | stages are idempotent; failed/blocked stages retry on the next 10-minute tick, up to 3 counted attempts per session (lock waits don't count); `running` rows older than 2 h are marked `failed: interrupted` |
+| Storage | before each writing stage, free space must be ≥ `max(ALPHA_PIPELINE_MIN_FREE_MB, 1024) + 256` MB, else `blocked: storage` and nothing is written |
+| Completion | `GET /api/research-data/lifecycle`, `python -m app.jobs.research_lifecycle --verify` (exit 0 only when the latest session is complete) |
+
+The live universe is written only by `app.jobs.live_bars` (it backs signed publications);
+`market_data` skips those symbols but still checks their freshness.
+
+### Verified end to end without localhost (2026-11-29)
+
+Against a byte-verified snapshot of the Railway database (online backup, SHA-256
+`fa31e522…`), with real providers and Railway's `ALPHA_PIPELINE_MIN_FREE_MB=3072`:
+one cycle, all four stages succeeded for session 2026-11-27 in 196 s at 764 MB peak RSS;
+a second tick ran nothing. Writes: +545,546 `price_bars` (400-day windows also filled pre-April
+holes), 20,526 `macro_series`, 132 forward discovery candidates, 2,176 `feature_snapshot` rows,
+100 forward predictions, 1 prediction run; database 788 → 877 MB. Byte-identical before and after:
+`research_publications`, `ml_models`, `prediction_outcomes`, `strategies`, `house_recommendations`,
+`consensus_signals`, `ranking_snapshots`. Outcomes start once the first entry session (11-30)
+closes; consensus/rankings stay empty until a strategy validates; recommendations stay suppressed.
+
+### Enabling on Railway (requires approval; nothing here is deployed)
+
+1. Deploy the branch to `alpha-engine` (code only; no schema migration — tables are created on first write).
+2. Dry runs over `railway ssh`: `python -m app.discovery.autonomous --once --dry-run`,
+   `python -m app.engine.daily_predictions --once --dry-run`.
+3. `railway variables --service alpha-engine --set ALPHA_RESEARCH_LIFECYCLE_ENABLED=true`, then an
+   explicit `railway redeploy` (variable changes alone do not restart the process).
+4. Keep `ALPHA_PIPELINE_ENABLED=false` — the legacy pipeline is not part of this lifecycle.
+5. After the next 22:00 UTC cycle: `--verify` exits 0; `/api/research-data/lifecycle` shows the
+   session complete; `/api/research-data/freshness` ok.

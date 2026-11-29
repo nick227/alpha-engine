@@ -149,6 +149,9 @@ CATALOG: tuple[TableSpec, ...] = (
               evidence_sql="CASE WHEN mode = 'historical_replay' THEN 'replay' WHEN mode = 'live' THEN 'forward' "
                            "ELSE 'unclassified' END",
               evidence_basis="research_publications.mode", evidence_columns=("mode",)),
+    TableSpec("research_runs", "experiments", "Research lifecycle stage attempts (append-only history).",
+              "started_at", ("started_at", "id"), filters=("stage", "state", "market_session", "utc_day", "cycle_id"),
+              heavy_columns=("summary_json",), evidence_sql="'reference'", tenant_column=None),
     TableSpec("experiment_runs", "experiments", "Experiment executions.",
               "started_at", ("started_at", "id"), filters=("tenant_id", "class_key", "experiment_key", "status"),
               heavy_columns=("metadata_json",), evidence_sql="'reference'"),
@@ -388,7 +391,7 @@ def describe_catalog() -> dict[str, Any]:
 
 # ── process status ────────────────────────────────────────────────────────────
 
-_PROCESS_FLAGS = ("ALPHA_LIVE_BARS_ENABLED", "ALPHA_MARKET_DATA_ENABLED", "ALPHA_PIPELINE_ENABLED", "ALPHA_SCHEDULER_ENABLED",
+_PROCESS_FLAGS = ("ALPHA_LIVE_BARS_ENABLED", "ALPHA_RESEARCH_LIFECYCLE_ENABLED", "ALPHA_MARKET_DATA_ENABLED", "ALPHA_PIPELINE_ENABLED", "ALPHA_SCHEDULER_ENABLED",
                   "ALPHA_COMPACT_CUTOVER_ENABLED", "ALPHA_PIPELINE_MIN_FREE_MB")
 
 

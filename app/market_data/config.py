@@ -139,10 +139,19 @@ def _median(xs: list[float]) -> float:
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
-def resolve_universe(conn: sqlite3.Connection, cfg: dict[str, Any] | None = None) -> dict[str, list[str]]:
-    """tier -> symbols. A symbol belongs to the first tier that lists it."""
+def resolve_universe(conn: sqlite3.Connection, cfg: dict[str, Any] | None = None, *,
+                     for_fetch: bool = False) -> dict[str, list[str]]:
+    """tier -> symbols. A symbol belongs to the first tier that lists it.
+
+    for_fetch=True leaves out the live universe: its bars back signed research publications and
+    bar-sync fingerprints, so app.jobs.live_bars stays their only writer. Freshness still checks them.
+    """
     cfg = cfg or load_config()
     seen: set[str] = set()
+    if for_fetch:
+        from app.research_publication.live_universe import live_universe
+
+        seen |= set(live_universe())
     out: dict[str, list[str]] = {}
     for tier in tiers(cfg):
         syms: set[str] = set(tier.symbols)

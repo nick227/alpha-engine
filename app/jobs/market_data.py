@@ -110,7 +110,7 @@ def refresh(
     try:
         conn = sqlite3.connect(db_path, timeout=60, isolation_level=None)
         try:
-            universe = resolve_universe(conn, cfg)
+            universe = resolve_universe(conn, cfg, for_fetch=True)
             plan_budget = budget(db_path, conn, cfg["storage"])
             remaining = plan_budget["max_new_bars"]
             for tier in config_tiers(cfg):
@@ -188,7 +188,7 @@ def refresh(
                         raise
                     fred_out[s] = {"state": "succeeded", "written": w, "unchanged": u,
                                    "last": rows[-1][0] if rows else have.get(s)}
-            fresh = build_report(conn, today=today, cfg=cfg, universe=universe)
+            fresh = build_report(conn, today=today, cfg=cfg, universe=resolve_universe(conn, cfg))
         finally:
             conn.close()
         partial = errors or any(t.get("state") != "succeeded" for t in tiers_out.values())

@@ -1,0 +1,320 @@
+"""Autonomous daily research lifecycle on Railway (research-lifecycle/v1).
+
+One dependency-ordered cycle per market session, entirely from Railway-reachable sources:
+
+    market_data → discovery → predictions → evaluation
+
+* **Order and dependencies.** A stage runs only when every earlier stage has succeeded for the
+  same market session. ``market_data`` runs once per UTC day and determines the session (the
+  latest stored SPY/QQQ bar); later stages are keyed by that session, so a weekend run does not
+  repeat a finished session.
+* **Execution history.** Every attempt is appended to ``research_runs`` (never updated in place
+  except for its own finish fields): stage, session, attempt, state, timing, storage, summary.
+* **Failure recovery.** Stages are idempotent. A failed or lock-blocked stage is retried on the next
+  tick, up to ``MAX_ATTEMPTS`` per session; later stages wait. ``blocked`` (stale inputs) is
+  retried too, since a later refresh can clear it.
+* **Storage monitoring.** Before each writing stage free space is checked against the
+  market-data floor (``max(ALPHA_PIPELINE_MIN_FREE_MB, reserve) + margin``); below it the stage is
+  recorded as ``blocked: storage`` and nothing is written.
+* **Completion.** A session is complete when all four stages succeeded for it
+  (``GET /api/research-data/lifecycle``, ``python -m app.jobs.research_lifecycle --verify``).
+
+    python -m app.jobs.research_lifecycle --once         # run what is due now
+    python -m app.jobs.research_lifecycle --verify       # completion report, read-only
+    ALPHA_RESEARCH_LIFECYCLE_ENABLED=true                # in-process schedule (after UTC hour, default 22)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import threading
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+logger = logging.getLogger("research_lifecycle")
+
+SCHEMA = "research-lifecycle/v1"
+MAX_ATTEMPTS = 3                 # counted attempts per stage and key; lock waits ('skipped') don't count
+INTERRUPTED_AFTER_HOURS = 2      # a 'running' row older than this was cut off (crash, redeploy)
+UTC_HOUR = int(os.environ.get("ALPHA_RESEARCH_LIFECYCLE_UTC_HOUR", "22"))
+TICK_SECONDS = 600
+
+DDL = """
+CREATE TABLE IF NOT EXISTS research_runs (
+    id TEXT PRIMARY KEY,
+    cycle_id TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    market_session TEXT,
+    utc_day TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    state TEXT NOT NULL,             -- running | succeeded | partial | blocked | skipped | failed
+    reason TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    free_mb INTEGER,
+    db_mb INTEGER,
+    summary_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_research_runs_session ON research_runs(market_session, stage, started_at);
+CREATE INDEX IF NOT EXISTS idx_research_runs_day ON research_runs(utc_day, stage, started_at);
+"""
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    run: Callable[[str], dict[str, Any]]
+    ok_states: tuple[str, ...]   # states that satisfy downstream dependencies
+    writes: bool = True
+
+
+def _market_data(db: str) -> dict[str, Any]:
+    from app.jobs import market_data
+
+    rec = market_data.refresh(db, trigger="lifecycle")
+    # partial refreshes are fine when the freshness gate still passes; downstream stages re-check it
+    if rec.get("state") == "partial" and (rec.get("freshness") or {}).get("ok"):
+        rec = {**rec, "state": "succeeded", "note": "partial refresh, freshness ok"}
+    return rec
+
+
+def _discovery(db: str) -> dict[str, Any]:
+    from app.discovery import autonomous
+
+    return autonomous.run(db, trigger="lifecycle")
+
+
+def _predictions(db: str) -> dict[str, Any]:
+    from app.engine import daily_predictions
+
+    return daily_predictions.run(db, trigger="lifecycle")
+
+
+def _evaluation(db: str) -> dict[str, Any]:
+    from app.engine import forward_evaluation
+
+    return forward_evaluation.run(db, trigger="lifecycle")
+
+
+STAGES: tuple[Stage, ...] = (
+    Stage("market_data", _market_data, ("succeeded",)),
+    Stage("discovery", _discovery, ("succeeded",)),
+    Stage("predictions", _predictions, ("succeeded",)),
+    Stage("evaluation", _evaluation, ("succeeded",)),
+)
+STAGE_NAMES = tuple(s.name for s in STAGES)
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(DDL)
+
+
+def _storage(db: str) -> dict[str, int]:
+    du = shutil.disk_usage(Path(db).resolve().parent)
+    return {"free_mb": int(du.free // 2**20), "db_mb": int(Path(db).stat().st_size // 2**20) if Path(db).is_file() else 0}
+
+
+def _floor_mb() -> int:
+    from app.market_data.config import load_config
+    from app.market_data.storage import floor_mb
+
+    return floor_mb(load_config()["storage"])
+
+
+def market_session(conn: sqlite3.Connection) -> str | None:
+    from app.market_data.freshness import _reference_sessions
+
+    s = _reference_sessions(conn, limit=10)
+    return s[-1] if s else None
+
+
+def _attempts(conn: sqlite3.Connection, *, stage: str, key_col: str, key: str) -> list[sqlite3.Row]:
+    return conn.execute(f"SELECT * FROM research_runs WHERE stage = ? AND {key_col} = ? ORDER BY started_at",
+                        (stage, key)).fetchall()
+
+
+def _counted(rows: list[sqlite3.Row]) -> int:
+    return sum(1 for r in rows if r["state"] != "skipped")
+
+
+def mark_interrupted(conn: sqlite3.Connection, now: datetime) -> int:
+    cutoff = datetime.fromtimestamp(now.timestamp() - INTERRUPTED_AFTER_HOURS * 3600, timezone.utc).isoformat()
+    cur = conn.execute("UPDATE research_runs SET state = 'failed', reason = 'interrupted', finished_at = ? "
+                       "WHERE state = 'running' AND started_at < ?", (now.isoformat(), cutoff))
+    return cur.rowcount
+
+
+def _succeeded(rows: list[sqlite3.Row], ok: tuple[str, ...]) -> bool:
+    return any(r["state"] in ok for r in rows)
+
+
+def _summarize(rec: dict[str, Any]) -> dict[str, Any]:
+    keep = ("state", "reason", "detail", "error", "as_of_date", "feature_session", "strategies", "predictions",
+            "persisted", "outcomes", "consensus", "freshness", "budget", "errors", "skipped_strategies", "run_id")
+    return {k: rec[k] for k in keep if k in rec}
+
+
+def run_due(db: str, *, now: datetime | None = None, stages: tuple[Stage, ...] = STAGES) -> dict[str, Any]:
+    """Run every stage that is due, in order, stopping at the first one that does not succeed."""
+    now = now or datetime.now(timezone.utc)
+    day = now.date().isoformat()
+    cycle_id = f"cyc_{uuid.uuid4().hex[:12]}"
+    conn = sqlite3.connect(db, timeout=60)
+    conn.row_factory = sqlite3.Row
+    ensure_schema(conn)
+    interrupted = mark_interrupted(conn, now)
+    conn.commit()
+    out: dict[str, Any] = {"schema": SCHEMA, "cycle_id": cycle_id, "utc_day": day, "stages": {},
+                           "interrupted_marked": interrupted}
+    try:
+        session = market_session(conn)
+        for stage in stages:
+            # market data is keyed by UTC day (it discovers the session); the rest by market session
+            if stage.name == "market_data":
+                key_col, key = "utc_day", day
+            else:
+                session = market_session(conn)
+                if session is None:
+                    out["stages"][stage.name] = {"state": "waiting", "reason": "no market session"}
+                    break
+                key_col, key = "market_session", session
+            prior = _attempts(conn, stage=stage.name, key_col=key_col, key=key)
+            if _succeeded(prior, stage.ok_states):
+                out["stages"][stage.name] = {"state": "done", "key": key}
+                continue
+            if _counted(prior) >= MAX_ATTEMPTS:
+                out["stages"][stage.name] = {"state": "exhausted", "attempts": _counted(prior), "key": key}
+                break
+            storage = _storage(db)
+            floor = _floor_mb()
+            rid = f"rr_{uuid.uuid4().hex[:12]}"
+            started = datetime.now(timezone.utc).isoformat()
+            conn.execute("INSERT INTO research_runs (id, cycle_id, stage, market_session, utc_day, attempt, state, "
+                         "started_at, free_mb, db_mb) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)",
+                         (rid, cycle_id, stage.name, session, day, len(prior) + 1, started,
+                          storage["free_mb"], storage["db_mb"]))
+            conn.commit()
+            if stage.writes and storage["free_mb"] < floor:
+                rec = {"state": "blocked", "reason": "storage", "detail": f"free {storage['free_mb']} MB < floor {floor} MB"}
+            else:
+                try:
+                    rec = stage.run(db)
+                except Exception as exc:  # a stage crash is recorded, never silent
+                    rec = {"state": "failed", "error": f"{type(exc).__name__}: {exc}"[:500]}
+            state = str(rec.get("state") or "failed")
+            sess_after = market_session(conn) if stage.name == "market_data" else session
+            conn.execute("UPDATE research_runs SET state = ?, reason = ?, finished_at = ?, market_session = ?, "
+                         "summary_json = ? WHERE id = ?",
+                         (state, rec.get("reason"), datetime.now(timezone.utc).isoformat(), sess_after,
+                          json.dumps(_summarize(rec), default=str)[:20000], rid))
+            conn.commit()
+            out["stages"][stage.name] = {"state": state, "attempt": len(prior) + 1, "reason": rec.get("reason")}
+            if state not in stage.ok_states:
+                break
+        out["market_session"] = market_session(conn)
+        out["complete"] = completion(conn, out["market_session"])["complete"] if out["market_session"] else False
+        return out
+    finally:
+        conn.close()
+
+
+def completion(conn: sqlite3.Connection, session: str | None) -> dict[str, Any]:
+    if not session:
+        return {"market_session": None, "complete": False, "stages": {}}
+    stages: dict[str, Any] = {}
+    for stage in STAGES:
+        if stage.name == "market_data":
+            rows = conn.execute("SELECT * FROM research_runs WHERE stage = 'market_data' AND market_session = ? "
+                                "ORDER BY started_at", (session,)).fetchall()
+        else:
+            rows = _attempts(conn, stage=stage.name, key_col="market_session", key=session)
+        last = rows[-1] if rows else None
+        stages[stage.name] = {"succeeded": _succeeded(rows, stage.ok_states), "attempts": len(rows),
+                              "last_state": last["state"] if last else None,
+                              "last_finished_at": last["finished_at"] if last else None}
+    return {"market_session": session, "complete": all(s["succeeded"] for s in stages.values()), "stages": stages}
+
+
+def report(db: str, *, history: int = 40) -> dict[str, Any]:
+    """Read-only lifecycle report: completion of the latest session, recent history, storage."""
+    conn = sqlite3.connect(f"file:{Path(db).resolve()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        has = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'research_runs'").fetchone()
+        session = market_session(conn)
+        out: dict[str, Any] = {"schema": SCHEMA, "generated_at": datetime.now(timezone.utc).isoformat(),
+                               "enabled": LifecycleScheduler.is_enabled(), "storage": _storage(db),
+                               "storage_floor_mb": _floor_mb()}
+        if not has:
+            return {**out, "market_session": session, "complete": False, "history": [], "sessions": []}
+        out.update(completion(conn, session))
+        out["sessions"] = [completion(conn, r[0]) for r in conn.execute(
+            "SELECT DISTINCT market_session FROM research_runs WHERE market_session IS NOT NULL "
+            "ORDER BY market_session DESC LIMIT 10")]
+        out["history"] = [{**dict(r), "summary": json.loads(r["summary_json"] or "{}")} for r in conn.execute(
+            "SELECT id, cycle_id, stage, market_session, utc_day, attempt, state, reason, started_at, finished_at, "
+            "free_mb, db_mb, summary_json FROM research_runs ORDER BY started_at DESC LIMIT ?", (history,))]
+        for h in out["history"]:
+            h.pop("summary_json", None)
+        return out
+    finally:
+        conn.close()
+
+
+class LifecycleScheduler:
+    """Ticks every 10 minutes after UTC_HOUR; ``run_due`` decides what (if anything) is due."""
+
+    def __init__(self, db_path: str) -> None:
+        self.db_path = db_path
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @staticmethod
+    def is_enabled() -> bool:
+        return os.environ.get("ALPHA_RESEARCH_LIFECYCLE_ENABLED", "").strip().lower() == "true"
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                if datetime.now(timezone.utc).hour >= UTC_HOUR:
+                    out = run_due(self.db_path)
+                    logger.info("research lifecycle: %s", {k: v.get("state") for k, v in out["stages"].items()})
+            except Exception as exc:
+                logger.error("research lifecycle error: %s", exc)
+            self._stop.wait(TICK_SECONDS)
+
+    def start(self) -> None:
+        if self._thread is None or not self._thread.is_alive():
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._loop, daemon=True, name="research_lifecycle")
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--once", action="store_true")
+    g.add_argument("--verify", action="store_true")
+    ap.add_argument("--db", default=os.environ.get("ALPHA_DB_PATH", "data/alpha.db"))
+    a = ap.parse_args()
+    if a.once:
+        out = run_due(a.db)
+        print(json.dumps(out, indent=2, default=str))
+        return 0
+    rep = report(a.db, history=12)
+    print(json.dumps(rep, indent=2, default=str))
+    return 0 if rep.get("complete") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
