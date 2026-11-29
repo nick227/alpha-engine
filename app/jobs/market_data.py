@@ -176,7 +176,7 @@ def refresh(
                     try:
                         rows = fetch_fred(s, start)
                     except Exception as exc:
-                        errors.append(f"fred {s}: {type(exc).__name__}: {exc}"[:300])
+                        errors.append(fred_store.redact(f"fred {s}: {type(exc).__name__}: {exc}")[:300])
                         fred_out[s] = {"state": "failed"}
                         continue
                     conn.execute("BEGIN IMMEDIATE")

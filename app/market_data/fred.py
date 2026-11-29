@@ -7,7 +7,12 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Callable
 
+import os
+import re
+
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={start}"
+FRED_API_URL = "https://api.stlouisfed.org/fred/series/observations"
+_KEY_RE = re.compile(r"(api_key=)[^&\s'\"]+")
 
 DDL = """
 CREATE TABLE IF NOT EXISTS macro_series (
@@ -45,13 +50,42 @@ def parse_fred_csv(text: str) -> list[tuple[str, float]]:
     return sorted(out)
 
 
+def redact(text: str) -> str:
+    """Error text is stored in status files and research_runs: never let the API key into it."""
+    return _KEY_RE.sub(r"\1<redacted>", str(text))
+
+
+def parse_fred_api(payload: dict) -> list[tuple[str, float]]:
+    out = []
+    for o in payload.get("observations") or []:
+        v = str(o.get("value", "")).strip()
+        if v in ("", "."):
+            continue
+        try:
+            out.append((datetime.strptime(o["date"], "%Y-%m-%d").date().isoformat(), float(v)))
+        except (KeyError, ValueError):
+            continue
+    return sorted(out)
+
+
 def fetch_fred(series: str, start: str) -> list[tuple[str, float]]:
+    """Official FRED API when FRED_API_KEY is set (the keyless CSV endpoint times out from Railway),
+    else the keyless CSV. Exceptions carry no key."""
     import requests
 
-    resp = requests.get(FRED_CSV_URL.format(series=series, start=start), timeout=30,
-                        headers={"User-Agent": "alpha-engine-market-data/1"})
-    resp.raise_for_status()
-    return parse_fred_csv(resp.text)
+    key = os.environ.get("FRED_API_KEY", "").strip()
+    try:
+        if key:
+            resp = requests.get(FRED_API_URL, timeout=30, params={
+                "series_id": series, "api_key": key, "file_type": "json", "observation_start": start})
+            resp.raise_for_status()
+            return parse_fred_api(resp.json())
+        resp = requests.get(FRED_CSV_URL.format(series=series, start=start), timeout=30,
+                            headers={"User-Agent": "alpha-engine-market-data/1"})
+        resp.raise_for_status()
+        return parse_fred_csv(resp.text)
+    except requests.RequestException as exc:
+        raise RuntimeError(redact(f"{type(exc).__name__}: {exc}")) from None
 
 
 def upsert_series(conn: sqlite3.Connection, series: str, rows: list[tuple[str, float]]) -> tuple[int, int]:
