@@ -53,7 +53,7 @@ _MODE_EVIDENCE = (
     "CASE "
     "WHEN mode = 'backtest' THEN 'backtest' "
     "WHEN mode IN ('replay', 'historical_replay') THEN 'replay' "
-    "WHEN mode IN ('live', 'published', 'paper', 'discovery') THEN 'forward' "
+    "WHEN mode IN ('forward', 'live', 'published', 'paper', 'discovery') THEN 'forward' "
     "ELSE 'unclassified' END"
 )
 _LAG_EVIDENCE = (
@@ -402,6 +402,9 @@ def build_process_status(conn: sqlite3.Connection | None, *, path: str | None = 
     from app.discovery import autonomous as discovery
 
     out["discovery"] = discovery.read_status(p)
+    from app.engine import daily_predictions
+
+    out["predictions"] = daily_predictions.read_status(p)
     out["pipeline"] = pipeline_control.summary(p)
     cutover = _read_json(data_dir / ".cutover_state.json")
     out["compact_cutover"] = (

@@ -57,3 +57,28 @@ silent_compounder 50, balance_sheet_survivor 50, ownership_vacuum 0 (it targets 
 the shared quality gate requires ≥ $5M, so its raw scores stay below the 0.20 minimum),
 sniper_coil 0 (VIX 23.81 < VIX3M 23.82: no fear regime), volatility_breakout 0 (its MA/ATR
 inputs are now computed; no symbol passed its expansion + trend + volume gates that day).
+
+## Autonomous technical predictions (`app.engine.daily_predictions`)
+
+Runs the registered strategy rows (default or backfill tenant; ids and configs unchanged) whose
+inputs have a faithful daily-bar equivalent, over the active tier, after the macro and active
+tiers pass freshness. Inputs: the shared 1d `build_price_context_for_event_with_resolution` over
+stored bars through the latest session T, plus Wilder ADX(14) so `decide_strategy_gate` sees a
+real trend strength (without it every trend gate saw `UNKNOWN` and allowed everything). All
+`future_*` keys are dropped before a strategy sees the context.
+
+| Runs daily | Skipped, and why |
+|---|---|
+| RSI(14) reversion 1d/7d/30d, Bollinger z(20) reversion 1d/7d/30d, 20-session range breakout, vol-crush reversion, 7-day relative strength vs SPY | VWAP reclaim (intraday VWAP), baseline momentum and vol-expansion (intraday short trend / continuation slope), text MRA (news + intraday reaction), earnings drift (no earnings feed), ML factor (MR 6), 15m-horizon rows |
+
+Output: `predictions` with `mode='forward'`, `timestamp` = publication time, `entry_price` = T
+close (reference), `feature_snapshot_json` = source, feature session, horizon in sessions
+(1d/7d/30d → 1/5/21), entry rule `first_session_close_after_publication`, the inputs used and the
+gate decision. One row per (strategy, ticker, T) via the unique idempotency index (the run
+refuses to write without it); a `prediction_runs` row per run; `<data dir>/predictions-status.json`.
+`predicted_return` stays 0.0 and no forecast series is written: none of these strategies estimates
+a magnitude.
+
+Dry run (2026-11-27 session, 140 active tickers, 7 s, 330 MB RSS): 100 predictions —
+relative strength 91, Bollinger 2 per horizon, RSI 1 per horizon, breakout 0, vol-crush 0;
+mean-reversion rows were gated for 65 tickers in strong trends (ADX ≥ 25).
