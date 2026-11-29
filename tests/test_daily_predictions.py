@@ -204,3 +204,21 @@ def test_schema_guard_requires_idempotency_index(tmp_path: Path, fresh) -> None:
     conn.commit()
     rec = D.run(path, today=date(2026, 11, 29))
     assert rec["state"] == "failed" and "idempotency_key" in rec["error"]
+
+
+def test_run_records_the_real_data_cutoff(tmp_path: Path, fresh, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.jobs import market_data
+
+    path = _db(tmp_path, {"AAA": "up"})
+    fresh(["AAA"])
+    assert D.data_cutoff(path, LATEST) == LATEST  # no refresh recorded yet
+    market_data._write_status(path, {"state": "succeeded", "finished_at": "2026-11-27T22:10:00+00:00"})
+    assert D.data_cutoff(path, LATEST) == "2026-11-27T22:10:00+00:00"
+    market_data._write_status(path, {"state": "failed", "finished_at": "2026-11-27T22:10:00+00:00"})
+    assert D.data_cutoff(path, LATEST) == LATEST
+    market_data._write_status(path, {"state": "succeeded", "finished_at": "2026-11-26T22:10:00+00:00"})
+    assert D.data_cutoff(path, LATEST) == LATEST  # a refresh before the session is not its cutoff
+    market_data._write_status(path, {"state": "succeeded", "finished_at": "2026-11-27T22:10:00+00:00"})
+    D.run(path, today=date(2026, 11, 29))
+    row = sqlite3.connect(path).execute("SELECT ingress_start, ingress_end FROM prediction_runs").fetchone()
+    assert row == (LATEST, "2026-11-27T22:10:00+00:00")

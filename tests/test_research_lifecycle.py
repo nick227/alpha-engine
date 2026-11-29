@@ -151,13 +151,21 @@ def test_stage_crash_is_recorded(tmp_path: Path) -> None:
     assert "kaboom" in sqlite3.connect(db).execute("SELECT summary_json FROM research_runs").fetchone()[0]
 
 
-def test_partial_market_refresh_counts_only_when_fresh(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_market_stage_requires_fresh_bars_and_reports_stale_fred(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.jobs import market_data
 
-    monkeypatch.setattr(market_data, "refresh", lambda db, trigger: {"state": "partial", "freshness": {"ok": True}})
-    assert R._market_data("x")["state"] == "succeeded"
-    monkeypatch.setattr(market_data, "refresh", lambda db, trigger: {"state": "partial", "freshness": {"ok": False}})
-    assert R._market_data("x")["state"] == "partial"
+    def fresh(ref=True, tier=True, fred=()):
+        return {"ok": ref and tier and not fred, "reference": {"ok": ref},
+                "tiers": {"macro": {"ok": True}, "broad": {"ok": tier}}, "fred_stale": list(fred)}
+
+    for state, fr, expected in [("partial", fresh(fred=["T10Y2Y"]), "succeeded"), ("succeeded", fresh(), "succeeded"),
+                                ("partial", fresh(tier=False), "partial"), ("succeeded", fresh(ref=False), "partial"),
+                                ("failed", fresh(), "failed"), ("skipped", fresh(), "skipped")]:
+        monkeypatch.setattr(market_data, "refresh", lambda db, trigger, s=state, f=fr: {"state": s, "freshness": f})
+        assert R._market_data("x")["state"] == expected, (state, fr)
+    monkeypatch.setattr(market_data, "refresh", lambda db, trigger: {"state": "partial",
+                                                                     "freshness": fresh(fred=["T10Y2Y"])})
+    assert "FRED stale" in R._market_data("x")["note"]
 
 
 def test_report_is_read_only_and_handles_fresh_db(tmp_path: Path) -> None:

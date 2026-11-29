@@ -276,3 +276,31 @@ def test_live_universe_is_never_fetched_but_still_checked(tmp_path: Path, monkey
     assert rec["tiers"]["macro"]["symbols"] == 2
     conn = sqlite3.connect(path)
     assert mconf.resolve_universe(conn, CFG)["macro"] == ["QQQ", "SPY", "^VIX"]
+
+
+def test_fred_api_used_with_key_and_key_never_in_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    import requests
+
+    calls = []
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"observations": [{"date": "2026-11-26", "value": "."}, {"date": "2026-11-27", "value": "0.55"}]}
+
+    def get(url, timeout, params=None, headers=None):
+        calls.append((url, params))
+        if params and params.get("series_id") == "BAD":
+            raise requests.ConnectionError(f"failed {url}?api_key={params['api_key']}&x=1")
+        return Resp()
+
+    monkeypatch.setenv("FRED_API_KEY", "sekret123")
+    monkeypatch.setattr(requests, "get", get)
+    assert fred_store.fetch_fred("T10Y2Y", "2026-11-01") == [("2026-11-27", 0.55)]
+    assert calls[0][0] == fred_store.FRED_API_URL and calls[0][1]["api_key"] == "sekret123"
+    with pytest.raises(RuntimeError) as err:
+        fred_store.fetch_fred("BAD", "2026-11-01")
+    assert "sekret123" not in str(err.value) and "<redacted>" in str(err.value)
+    assert "sekret123" not in fred_store.redact("x api_key=sekret123&y")
