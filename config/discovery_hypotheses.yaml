@@ -1,0 +1,97 @@
+# Pre-registered discovery audit (app.research.discovery_audit). Registered 2026-11-29, BEFORE the
+# discovery panel was built or inspected. Same panel source, statistics and acceptance rules as
+# config/research_hypotheses.yaml; a separate Holm family per question so one question's test count
+# cannot rescue or sink another's.
+#
+# Fidelity: candidates are produced by the production code itself (app.discovery.autonomous.score_all
+# on ExtendedFeatureRow objects), with production gates, thresholds and top-N. Entry = first session
+# close after the feature session T (production: first close on/after the decision date); horizons
+# 1/5/20 sessions as in discovery_candidate_outcomes. Returns are demeaned against the date's
+# eligible universe (broad ∪ active), so a rising market cannot pass for selection skill.
+# volatility_breakout candidates are signed by their trend_direction (bear = short).
+registered: "2026-11-29"
+alpha: 0.05
+strategies: [realness_repricer, narrative_lag, silent_compounder, balance_sheet_survivor,
+             ownership_vacuum, sniper_coil, volatility_breakout]
+
+questions:
+  Q1_selection:   # do the published candidates beat the universe they were picked from?
+    family: holm
+    horizons: [5, 20]            # 1 session is reported, not tested
+    statistic: per-date mean demeaned return of candidates; non-overlapping dates; t (see acceptance amendment)
+    min_nonoverlapping_dates: 15 # below this the strategy is reported "untestable on this panel"
+  Q1_score_ic:    # among names that pass a strategy's gates, does a higher score mean a higher return?
+    family: holm
+    horizons: [5, 20]
+    statistic: per-date rank IC of raw score vs demeaned return, non-overlapping dates
+  Q2_incremental: # does candidacy add anything beyond the raw inputs it is built from?
+    family: holm
+    horizons: [5, 20]
+    statistic: Fama-MacBeth slope on candidate dummy, controlling for within-date ranks of the strategy's inputs
+    inputs:
+      realness_repricer: [return_63d, price_percentile_252d]
+      narrative_lag: [return_63d, price_percentile_252d]
+      silent_compounder: [volatility_20d, return_63d]
+      balance_sheet_survivor: [return_63d, volatility_20d]
+      ownership_vacuum: [volume_zscore_20d, dollar_volume]
+      sniper_coil: [price_percentile_252d, volatility_20d, volume_zscore_20d, return_63d]
+      volatility_breakout: [atr_ratio, price_vs_ma50, volume_zscore_20d, return_5d]
+  Q2_range:       # do candidates move more or less than price_range/v2 expects? (the validated product)
+    family: holm
+    horizons: [5, 21]            # the range's own horizons
+    statistic: >-
+      slope on the candidate dummy when inside-the-80%-range (0/1) is regressed, per date, on the dummy plus
+      within-date ranks of the strategy's Q2_incremental inputs and of sigma_v2. Amended 2026-11-29 (fourth,
+      synthetic data only): the raw coverage difference credited discovery with a generic effect, since
+      selecting on recent extreme moves inflates the volatility estimate and over-covers on pure noise
+      (86% vs 80%, t 4.8). Raw coverages are still reported.
+    material_difference: 0.05    # 5 coverage points
+  Q3_overlap:     # descriptive: are the seven strategies independent information?
+    statistics: [daily Jaccard of candidate sets, Spearman of raw scores, correlation of per-date Q1 series]
+    redundant_if: {jaccard: 0.5, score_spearman: 0.8}
+  Q4_universe:    # descriptive: what does the broad tier add over the active universe?
+    statistics: [share of candidates inside active, Q1 split inside vs outside active]
+
+acceptance:  # Q1/Q2 tests: all must hold
+  # Amended 2026-11-29 (third, synthetic-data calibration, no real data seen): one Holm family across ALL
+  # primary tests (the per-question families above are superseded: each decision combines several
+  # questions), and p-values from Student t with df = non-overlapping dates - 1, using the ordinary standard error of the
+  # thinned (non-overlapping) series instead of Newey-West, which understated it at ~30 observations. On random-walk panels the
+  # per-question/normal version produced a non-null decision in 4 of 5 seeds.
+  - Holm-adjusted p < alpha across every testable primary test
+  - block-bootstrap 95% interval excludes zero (Q2_range additionally |difference| >= material_difference)
+  - same sign in both halves of the sample
+  - >-
+    direction: Q1 and Q2_incremental count as supported only when positive (candidates are signed, so
+    positive = useful); a significant negative result is reported as significant_harmful, never as support.
+    Q2_range counts in either direction (over- or under-coverage both justify a conditioner).
+# Amended 2026-11-29 after a synthetic-data dry run (random walks, no real data seen): the original
+# rules would have counted a significant negative incremental slope as support.
+
+# Amended 2026-11-29 (second amendment, still before any real data): power and decision categories.
+# A null result counts as evidence of ineffectiveness only if the test could have detected the smallest
+# effect worth acting on: MDE = (1.96 + 0.84) * SE (80% power, two-sided 5%), compared with these.
+material_effects:
+  Q1_selection: {5: 0.005, 20: 0.010}    # demeaned return per candidate (0.5% / 1.0%)
+  Q1_score_ic: {5: 0.02, 20: 0.02}       # rank IC; typical published equity factor ICs are 0.01-0.04
+  Q2_incremental: {5: 0.005, 20: 0.010}  # slope on the candidate dummy, same units as Q1_selection
+  Q2_range: {5: 0.05, 21: 0.05}          # coverage points
+
+decision_table:   # first matching rule wins (implemented in discovery_audit.decide)
+  - "retire: any primary test is significant_harmful"
+  - "incorporate_into_forecasting: Q2_range supported, or (Q1_selection or Q1_score_ic) and Q2_incremental supported"
+  - "retain: Q1_selection or Q1_score_ic supported but Q2_incremental not (a screen with skill, no forecast value)"
+  - "consolidate: redundant with another strategy (Q3 redundant_if) whose best Q1 t-statistic is higher"
+  - "retire: every primary test testable and powered (MDE <= material effect), none supported"
+  - "insufficient_evidence: otherwise"
+
+decisions:   # fixed now, applied mechanically to the results
+  use_as_forecast_input: Q1_selection or Q1_score_ic supported AND Q2_incremental supported
+    -> register as a directional hypothesis for forward testing (never straight into recommendations)
+  use_as_range_conditioner: Q2_range supported
+    -> add as a price_range variant and compare interval scores (app.research.range_variants)
+  merge: Q3 redundant_if met -> keep the member with the stronger Q1 result, retire the rest
+  retire: neither use rule met
+    -> stop running the strategy; if every strategy retires, drop discovery and the broad market-data tier
+  underpowered: a strategy with too few dates is not "kept pending evidence" by default; the panel's
+    minimum detectable effect is reported and the cost decision is made explicitly
