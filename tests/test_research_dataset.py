@@ -209,7 +209,8 @@ def test_per_stock_and_per_industry_series_join_on_their_own_keys_without_look_a
     reg = O.registry()
     reg["series"]["entity_series"] = [
         {"id": "views", "column": "views", "entity": "ticker", "strict": False},
-        {"id": "ind_heat", "column": "ind_heat", "entity": "industry", "strict": True}]
+        {"id": "ind_heat", "column": "ind_heat", "entity": "industry", "strict": True},
+        {"id": "ape", "column": "ape", "entity": "ticker", "strict": True, "join": False}]
     reg_path = tmp_path / "reg.yaml"
     reg_path.write_text(yaml.safe_dump(reg))
     obs = _obs(tmp_path / "obs.db")
@@ -224,6 +225,7 @@ def test_per_stock_and_per_industry_series_join_on_their_own_keys_without_look_a
         nxt = SESSIONS[k + 1] if k + 1 < len(SESSIONS) else d
         rows.append(("views", CS[1], d, nxt, float(k), "v", "{}"))           # day d, published at the next session
         rows.append(("ind_heat", "tech", d, d, 1000.0 + k, "v", "{}"))
+        rows.append(("ape", CS[1], d, d, 1.0, "v", "{}"))
         if d > cut:                                                            # late revisions of early values
             rows.append(("views", CS[1], SESSIONS[10], d, 9e9, f"late{k}", "{}"))
     O.upsert(conn, rows)
@@ -233,6 +235,7 @@ def test_per_stock_and_per_industry_series_join_on_their_own_keys_without_look_a
                         name="t", registry_path=reg_path)
     df, _ = F.load_dataset("t", tmp_path / "ds")
     assert {"industry", "views", "ind_heat"} <= set(m["entity_columns"])
+    assert "ape" not in m["entity_columns"]                                  # join: false = collected, not joined
     pos = {d: i for i, d in enumerate(SESSIONS)}
     s1 = df[df.ticker == CS[1]].set_index("d")
     early = [d for d in s1.index if d <= cut]

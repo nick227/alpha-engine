@@ -219,6 +219,8 @@ def _join_entities(df: pd.DataFrame, oconn: sqlite3.Connection, reg: dict[str, A
         df["industry"] = df.ticker.map(ind)
         cols.append("industry")
     for e in reg["series"].get("entity_series") or []:
+        if e.get("join", True) is False:     # collected forward-only; not joined until it has history
+            continue
         long = _entity_asof(oconn, e["id"], sessions, strict=bool(e.get("strict", True)))
         if long.empty:
             continue

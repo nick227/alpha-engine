@@ -3,13 +3,19 @@
     python -m app.research.alt_data industry      # SIC codes from Polygon ticker details (existing key, paced 5/min)
     python -m app.research.alt_data wiki-map      # ticker -> English Wikipedia article via Wikidata (P414/P249)
     python -m app.research.alt_data wiki-views    # daily pageviews from the Wikimedia REST API, 2015 onward
+    python -m app.research.alt_data apewisdom     # daily snapshot of Reddit mention counts (forward-only; cron)
     python -m app.research.alt_data status
 
 Everything lands in observations.db next to the FRED vintages:
   ticker_attributes(ticker, sic_code, sic_description, industry, as_of, fetched_at, status)
       SIC as Polygon reports it on the ticker's last session in pit.db. Industry membership is treated as
       static over the 2-year panel (a documented assumption, not a vintage).
-  wiki_articles(ticker, qid, article, exchange, label, fetched_at)
+  wiki_articles(ticker, qid, article, exchange, label, fetched_at, views_status)
+  observations(series='apewisdom_mentions' | 'apewisdom_upvotes' | 'apewisdom_rank', entity=ticker,
+      applies_at=UTC fetch day, available_at=fetch timestamp)
+      ApeWisdom publishes current counts only (no history, no published API terms; collected for personal
+      research at the user's direction, once a day, never redistributed). A timestamped available_at is
+      later than its own date string, so it is first used by the next session (no same-day use).
   observations(series='wiki_pageviews', entity=ticker, applies_at=UTC day D, available_at=D+1)
       Wikimedia publishes a UTC day's counts within hours of its end (19:00 New York), so day D is known by
       the close of session D+1; the dataset joins it with available_at <= session (next-session rule).
@@ -38,7 +44,9 @@ CREATE TABLE IF NOT EXISTS ticker_attributes (
     status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS wiki_articles (
     ticker TEXT PRIMARY KEY, qid TEXT, article TEXT, exchange TEXT, label TEXT, fetched_at TEXT);
+CREATE TABLE IF NOT EXISTS wiki_failures (ticker TEXT PRIMARY KEY, article TEXT, error TEXT, at TEXT);
 """
+APEWISDOM = "https://apewisdom.io/api/v1.0/filter/all-stocks/page/{page}"
 
 # SIC (4-digit) -> a small set of industry groups. Ranges are inclusive; first match wins.
 SIC_GROUPS: list[tuple[str, list[tuple[int, int]]]] = [
@@ -178,17 +186,27 @@ def load_wiki_map(conn: sqlite3.Connection, tickers: list[str]) -> dict[str, Any
             "mapped_share": round(mapped / max(len(tickers), 1), 4)}
 
 
-def load_wiki_views(conn: sqlite3.Connection, *, end: str | None = None, pace_s: float = 0.1, log=print) -> dict[str, int]:
-    """Daily user pageviews per mapped article, WIKI_START..end (default yesterday UTC). Resumable per ticker."""
+def load_wiki_views(conn: sqlite3.Connection, *, end: str | None = None, pace_s: float = 1.0, log=print) -> dict[str, int]:
+    """Daily user pageviews per mapped article, WIKI_START..end (default yesterday UTC). Resumable per ticker;
+    an article that keeps failing is recorded in wiki_failures and skipped (rerun to retry)."""
     end = end or (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
     have = {r[0] for r in conn.execute("SELECT DISTINCT entity FROM observations WHERE series = 'wiki_pageviews'")}
     arts = [(t, a) for t, a in conn.execute("SELECT ticker, article FROM wiki_articles ORDER BY ticker") if t not in have]
-    rows_total = 0
+    rows_total = failed = 0
     for i, (t, art) in enumerate(arts):
         url = ("https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/"
                f"{urllib.parse.quote(art.replace(' ', '_'), safe='')}/daily/{WIKI_START.replace('-', '')}00/"
                f"{end.replace('-', '')}00")
-        res = _http_json(url) or {"items": []}
+        try:
+            res = _http_json(url) or {"items": []}
+        except (RuntimeError, urllib.error.HTTPError) as exc:
+            conn.execute("INSERT OR REPLACE INTO wiki_failures VALUES (?,?,?,?)",
+                         (t, art, str(exc)[:200], datetime.now(timezone.utc).isoformat(timespec="seconds")))
+            conn.commit()
+            failed += 1
+            time.sleep(30)
+            continue
+        conn.execute("DELETE FROM wiki_failures WHERE ticker = ?", (t,))
         rows = []
         for it in res.get("items", []):
             d = f"{it['timestamp'][:4]}-{it['timestamp'][4:6]}-{it['timestamp'][6:8]}"
@@ -200,7 +218,33 @@ def load_wiki_views(conn: sqlite3.Connection, *, end: str | None = None, pace_s:
         if i % 100 == 0:
             log(json.dumps({"wiki_views": f"{i + 1}/{len(arts)}", "rows": rows_total}))
         time.sleep(pace_s)
-    return {"articles": len(arts), "rows": rows_total}
+    return {"articles": len(arts), "rows": rows_total, "failed": failed}
+
+
+def collect_apewisdom(conn: sqlite3.Connection, *, max_pages: int = 20, pace_s: float = 2.0) -> dict[str, Any]:
+    """One snapshot of every page of the all-stocks filter (100 tickers per page)."""
+    fetched = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    day = fetched[:10]
+    rows, page, pages = [], 1, 1
+    while page <= min(pages, max_pages):
+        res = _http_json(APEWISDOM.format(page=page)) or {}
+        pages = int(res.get("pages") or 1)
+        for r in res.get("results") or []:
+            t = str(r.get("ticker", "")).strip().upper()
+            if not t:
+                continue
+            for series, field in (("apewisdom_mentions", "mentions"), ("apewisdom_upvotes", "upvotes"),
+                                  ("apewisdom_rank", "rank")):
+                try:
+                    v = float(r.get(field))
+                except (TypeError, ValueError):
+                    continue
+                rows.append((series, t, day, fetched, v, fetched, json.dumps({"page": page})))
+        page += 1
+        time.sleep(pace_s)
+    O.upsert(conn, rows)
+    conn.commit()
+    return {"fetched_at": fetched, "pages": min(pages, max_pages), "tickers": len({r[1] for r in rows}), "rows": len(rows)}
 
 
 def status(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -208,6 +252,9 @@ def status(conn: sqlite3.Connection) -> dict[str, Any]:
         "industry": dict(conn.execute("SELECT status, COUNT(*) FROM ticker_attributes GROUP BY 1")),
         "industry_groups": dict(conn.execute("SELECT COALESCE(industry, '-'), COUNT(*) FROM ticker_attributes GROUP BY 1")),
         "wiki_mapped": conn.execute("SELECT COUNT(*) FROM wiki_articles").fetchone()[0],
+        "wiki_failures": conn.execute("SELECT COUNT(*) FROM wiki_failures").fetchone()[0],
+        "apewisdom": conn.execute("SELECT COUNT(DISTINCT applies_at), COUNT(DISTINCT entity) FROM observations "
+                                  "WHERE series = 'apewisdom_mentions'").fetchone(),
         "wiki_views": conn.execute("SELECT COUNT(DISTINCT entity), COUNT(*), MIN(applies_at), MAX(applies_at) "
                                    "FROM observations WHERE series = 'wiki_pageviews'").fetchone(),
     }
@@ -215,7 +262,7 @@ def status(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["industry", "wiki-map", "wiki-views", "status"])
+    ap.add_argument("cmd", choices=["industry", "wiki-map", "wiki-views", "apewisdom", "status"])
     ap.add_argument("--dataset", default="pit_v2")
     a = ap.parse_args()
     conn = connect()
@@ -225,6 +272,8 @@ def main() -> int:
         print(json.dumps(load_wiki_map(conn, universe(a.dataset))))
     elif a.cmd == "wiki-views":
         print(json.dumps(load_wiki_views(conn)))
+    elif a.cmd == "apewisdom":
+        print(json.dumps(collect_apewisdom(conn)))
     else:
         print(json.dumps(status(conn), default=str))
     return 0

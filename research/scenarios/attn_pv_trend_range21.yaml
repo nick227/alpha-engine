@@ -1,0 +1,10 @@
+id: attn_pv_trend_range21
+hypothesis: Rising attention over the last month marks stocks entering an eventful period, so their 21-session ranges should be wider than volatility implies.
+family: attention
+inputs:
+- zscore(wiki_pv, 60)
+- rank_within_day(zscore(wiki_pv, 20))
+target: range_21s
+method: ridge
+baseline: price_range_v2
+horizon: 21
