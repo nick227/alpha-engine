@@ -1,0 +1,9 @@
+id: vol_pk_range21
+hypothesis: Parkinson high-low volatility uses intraday range information, so it estimates future moves more efficiently than close-to-close volatility.
+family: vol_estimators
+inputs:
+- vol_pk
+target: range_21s
+method: scale
+baseline: price_range_v2
+horizon: 21

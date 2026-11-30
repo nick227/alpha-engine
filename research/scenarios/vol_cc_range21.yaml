@@ -1,0 +1,9 @@
+id: vol_cc_range21
+hypothesis: Close-to-close log-return volatility gives intervals at least as good as price_range/v2.
+family: vol_estimators
+inputs:
+- vol_cc
+target: range_21s
+method: scale
+baseline: price_range_v2
+horizon: 21
