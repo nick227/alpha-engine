@@ -1,0 +1,9 @@
+id: reversal_5s
+hypothesis: Stocks that fell most over the last week relative to their own volatility rebound relative to the market over the next week (H01 short-term reversal).
+family: price_reversal
+inputs:
+  - rank_within_day(-r5 / vol21)
+target: rank_5s
+method: ridge
+baseline: zero
+horizon: 5
