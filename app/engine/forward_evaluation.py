@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS strategy_forward_performance (
     hit_rate_ci_high REAL,
     baseline_hit_rate REAL,               -- naive 'always up' over the same windows
     mean_signed_return REAL,
-    mean_excess_return REAL,              -- vs SPY over the same windows, direction-signed
+    mean_excess_return REAL,              -- direction-signed; predictions vs SPY, discovery vs its universe mean
     validated_edge INTEGER NOT NULL,
     reason TEXT NOT NULL,
     first_session TEXT,                   -- earliest feature session (predictions) / entry date (discovery)
@@ -164,9 +164,9 @@ def cluster_edge_low(samples: list[dict[str, Any]], *, reps: int = CLUSTER_REPS,
     outcomes from one date move together, so rows are not independent evidence."""
     import numpy as np
 
-    by: dict[str, list[tuple[int, int]]] = {}
+    by: dict[str, list[tuple[int, float]]] = {}
     for s in samples:
-        by.setdefault(str(s["entry"]), []).append((int(s["signed"] > 0), int(s["ret"] > 0)))
+        by.setdefault(str(s["entry"]), []).append((int(s["signed"] > 0), _base(s)))
     keys = list(by)
     if len(keys) < 2:
         return None, len(keys)
@@ -181,11 +181,17 @@ def cluster_edge_low(samples: list[dict[str, Any]], *, reps: int = CLUSTER_REPS,
     return float(np.percentile(edges, 2.5)), len(keys)
 
 
+def _base(s: dict[str, Any]) -> float:
+    """A sample's baseline hit probability: an explicit `base` (discovery: the share of that day's eligible
+    universe that beat the universe mean over the same window), else the naive 'always up' (ret > 0)."""
+    return float(s["base"]) if s.get("base") is not None else float(s["ret"] > 0)
+
+
 def _perf_row(strategy_id: str, horizon: str, family: str, samples: list[dict[str, Any]], now: str) -> tuple:
     n = len(samples)
     hits = sum(s["signed"] > 0 for s in samples)
     lo, hi = wilson(hits, n)
-    base = (sum(s["ret"] > 0 for s in samples) / n) if n else None
+    base = (sum(_base(s) for s in samples) / n) if n else None
     mean_signed = (sum(s["signed"] for s in samples) / n) if n else None
     ex = [s["excess"] for s in samples if s["excess"] is not None]
     mean_excess = (sum(ex) / len(ex)) if ex else None
@@ -224,16 +230,45 @@ def compute_performance(conn: sqlite3.Connection, closes: _Closes, *, now: str) 
             ret = excess if direction == "up" else -excess
         groups.setdefault((sid, horizon, "prediction"), []).append(
             {"signed": signed, "ret": ret, "excess": excess, "entry": entry_date, "exit": exit_date})
-    for stype, h, entry_date, exit_date, ret in conn.execute(
-            "SELECT o.strategy_type, o.horizon_days, o.entry_date, o.exit_date, o.return_pct "
+    # Discovery candidates (forward_eval/v1.1). A candidate's hit is beating the mean of the universe it was
+    # picked from (the feature_snapshot rows autonomous discovery writes for its feature session) over the same
+    # entry/exit sessions, signed by its direction (volatility_breakout 'bear' = short). The baseline is the
+    # share of that universe beating its own mean over the window. v1 compared ret > 0 with "always up"
+    # (ret > 0): identical for long-only candidates, so no discovery strategy could ever validate.
+    universe_cache: dict[tuple[str, str, str], tuple[float, float] | None] = {}
+
+    def universe(fs: str | None, entry: str, exit_: str) -> tuple[float, float] | None:
+        key = (str(fs), entry, exit_)
+        if key not in universe_cache:
+            rets = []
+            for (sym,) in conn.execute("SELECT DISTINCT symbol FROM feature_snapshot WHERE as_of_date = ?", (fs,)):
+                w = closes.between(str(sym), entry, exit_)
+                if w and w[0] > 0:
+                    r = w[1] / w[0] - 1.0
+                    if abs(r) <= MAX_DAILY_MOVE * 3:  # crude guard against split/data breaks in the comparison set
+                        rets.append(r)
+            if len(rets) >= 30:
+                mean = sum(rets) / len(rets)
+                universe_cache[key] = (mean, sum(r > mean for r in rets) / len(rets))
+            else:
+                universe_cache[key] = None
+        return universe_cache[key]
+
+    for stype, h, entry_date, exit_date, ret, fs, trend in conn.execute(
+            "SELECT o.strategy_type, o.horizon_days, o.entry_date, o.exit_date, o.return_pct, "
+            "json_extract(c.metadata_json, '$.feature_session'), json_extract(c.metadata_json, '$.trend_direction') "
             "FROM discovery_candidate_outcomes o JOIN discovery_candidates c ON c.tenant_id = o.tenant_id "
             "AND c.as_of_date = o.as_of_date AND c.symbol = o.symbol AND c.strategy_type = o.strategy_type "
             "WHERE o.tenant_id = ? AND o.exit_close IS NOT NULL AND json_extract(c.metadata_json, '$.source') = ?",
             (TENANT, DISCOVERY_SOURCE)):
-        bench = closes.between(BENCHMARK, entry_date, exit_date)
-        excess = (ret - (bench[1] / bench[0] - 1.0)) if bench else None
+        uni = universe(fs, entry_date, exit_date)
+        if uni is None:  # no comparison universe for this window yet: not scored rather than mis-scored
+            continue
+        sign = -1 if trend == "bear" else 1
+        rel = sign * (ret - uni[0])
         groups.setdefault((f"discovery:{stype}", f"{h}s", "discovery"), []).append(
-            {"signed": ret, "ret": ret, "excess": excess, "entry": entry_date, "exit": exit_date})
+            {"signed": rel, "ret": rel, "excess": rel, "base": uni[1] if sign > 0 else 1.0 - uni[1],
+             "entry": entry_date, "exit": exit_date})
     rows = [_perf_row(sid, h, fam, samples, now) for (sid, h, fam), samples in sorted(groups.items())]
     cols = [r[1] for r in conn.execute("PRAGMA table_info(strategy_forward_performance)")]
     names = cols[:17] + [c for c, _ in EXTRA_COLUMNS]

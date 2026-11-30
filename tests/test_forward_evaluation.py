@@ -168,21 +168,51 @@ def test_consensus_uses_validated_strategies_only(tmp_path: Path) -> None:
     assert ranks["X"] > 0.5 > ranks["Y"]
 
 
-def test_discovery_family_scored_against_spy(tmp_path: Path) -> None:
-    conn = _db(tmp_path, {"SPY": [100.0] * 60})
-    meta = json.dumps({"source": disc.SOURCE})
+def _discovery_case(tmp_path: Path, *, cand_ret: float, trend: str | None = None, universe: int = 40):
+    """Universe names U0..: half +2%, half -2% over the window (mean 0, share above mean 0.5);
+    candidates S0..S2 return `cand_ret`; SPY flat."""
+    prices = {"SPY": [100.0] * 60}
     for k in range(3):
-        conn.execute("INSERT INTO discovery_candidates VALUES ('default', ?, ?, 'silent_compounder', 0.9, 'r', ?, 'n')",
+        prices[f"S{k}"] = [100.0] * 60
+    for u in range(universe):
+        prices[f"U{u}"] = [100.0] * 60
+    conn = _db(tmp_path, prices)
+    for k in range(3):
+        entry, exit_ = DAYS[k + 1], DAYS[k + 6]
+        conn.execute("UPDATE price_bars SET close = ? WHERE ticker = ? AND substr(timestamp,1,10) = ?",
+                     (100.0 * (1 + cand_ret), f"S{k}", str(exit_)))
+        for u in range(universe):
+            conn.execute("UPDATE price_bars SET close = ? WHERE ticker = ? AND substr(timestamp,1,10) = ?",
+                         (102.0 if u % 2 else 98.0, f"U{u}", str(exit_)))
+        meta = json.dumps({"source": disc.SOURCE, "feature_session": str(DAYS[k]), "trend_direction": trend})
+        conn.execute("INSERT INTO discovery_candidates VALUES ('default', ?, ?, 'volatility_breakout', 0.9, 'r', ?, 'n')",
                      (str(DAYS[k]), f"S{k}", meta))
         conn.execute("INSERT INTO discovery_candidate_outcomes (tenant_id, as_of_date, symbol, strategy_type, "
                      "horizon_days, entry_date, exit_date, entry_close, exit_close, return_pct) VALUES "
-                     "('default', ?, ?, 'silent_compounder', 5, ?, ?, 10, 11, 0.1)",
-                     (str(DAYS[k]), f"S{k}", str(DAYS[k]), str(DAYS[k + 5])))
-    perf = E.compute_performance(conn, E._Closes(conn), now="n")
-    assert len(perf) == 1
-    p = perf[0]
-    assert (p["strategy_id"], p["horizon"], p["family"], p["n"]) == ("discovery:silent_compounder", "5s", "discovery", 3)
-    assert p["mean_excess_return"] == pytest.approx(0.1) and p["reason"].startswith("insufficient_sample")
+                     "('default', ?, ?, 'volatility_breakout', 5, ?, ?, 100, ?, ?)",
+                     (str(DAYS[k]), f"S{k}", str(entry), str(exit_), 100.0 * (1 + cand_ret), cand_ret))
+        conn.executemany("INSERT INTO feature_snapshot (symbol, as_of_date) VALUES (?, ?)",
+                         [(f"U{u}", str(DAYS[k])) for u in range(universe)])
+    return conn
+
+
+def test_discovery_scored_against_its_universe_not_always_up(tmp_path: Path) -> None:
+    conn = _discovery_case(tmp_path, cand_ret=0.05)
+    (p,) = E.compute_performance(conn, E._Closes(conn), now="n")
+    assert (p["strategy_id"], p["horizon"], p["family"], p["n"]) == ("discovery:volatility_breakout", "5s", "discovery", 3)
+    assert p["hit_rate"] == 1.0 and p["baseline_hit_rate"] == pytest.approx(0.5)  # v1: identical by construction
+    assert p["mean_excess_return"] == pytest.approx(0.05) and p["reason"].startswith("insufficient_sample")
+
+
+def test_bear_discovery_candidates_are_scored_short(tmp_path: Path) -> None:
+    conn = _discovery_case(tmp_path, cand_ret=-0.05, trend="bear")
+    (p,) = E.compute_performance(conn, E._Closes(conn), now="n")
+    assert p["hit_rate"] == 1.0 and p["mean_excess_return"] == pytest.approx(0.05)  # fell 5%: a correct short
+
+
+def test_discovery_without_a_comparison_universe_is_not_scored(tmp_path: Path) -> None:
+    conn = _discovery_case(tmp_path, cand_ret=0.05, universe=0)
+    assert E.compute_performance(conn, E._Closes(conn), now="n") == []
 
 
 def test_run_records_status(tmp_path: Path) -> None:
