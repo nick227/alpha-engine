@@ -160,6 +160,32 @@ def evaluate_predictions(conn: sqlite3.Connection, closes: _Closes, *, now: str)
     return {"scored": scored, "pending": pending, "quarantined": quarantined}
 
 
+CLUSTER_REPS = 1000
+EXTRA_COLUMNS = (("edge_cluster_ci_low", "REAL"), ("clusters", "INTEGER"))
+
+
+def cluster_edge_low(samples: list[dict[str, Any]], *, reps: int = CLUSTER_REPS, seed: int = 0) -> tuple[float | None, int]:
+    """2.5th percentile of (hit rate - always-up rate) from a bootstrap over forecast dates (clusters):
+    outcomes from one date move together, so rows are not independent evidence."""
+    import numpy as np
+
+    by: dict[str, list[tuple[int, int]]] = {}
+    for s in samples:
+        by.setdefault(str(s["entry"]), []).append((int(s["signed"] > 0), int(s["ret"] > 0)))
+    keys = list(by)
+    if len(keys) < 2:
+        return None, len(keys)
+    hits = np.array([sum(h for h, _ in by[k]) for k in keys], dtype=float)
+    ups = np.array([sum(u for _, u in by[k]) for k in keys], dtype=float)
+    ns = np.array([len(by[k]) for k in keys], dtype=float)
+    rng = np.random.default_rng(seed)
+    edges = []
+    for _ in range(reps):
+        i = rng.integers(0, len(keys), len(keys))
+        edges.append((hits[i].sum() - ups[i].sum()) / ns[i].sum())
+    return float(np.percentile(edges, 2.5)), len(keys)
+
+
 def _perf_row(strategy_id: str, horizon: str, family: str, samples: list[dict[str, Any]], now: str) -> tuple:
     n = len(samples)
     hits = sum(s["signed"] > 0 for s in samples)
@@ -168,21 +194,29 @@ def _perf_row(strategy_id: str, horizon: str, family: str, samples: list[dict[st
     mean_signed = (sum(s["signed"] for s in samples) / n) if n else None
     ex = [s["excess"] for s in samples if s["excess"] is not None]
     mean_excess = (sum(ex) / len(ex)) if ex else None
+    edge_low, clusters = cluster_edge_low(samples)
     if n < MIN_SAMPLE:
         ok, reason = False, f"insufficient_sample ({n} < {MIN_SAMPLE})"
     elif lo is None or base is None or lo <= base:
         ok, reason = False, "hit_rate_not_above_baseline"
+    elif edge_low is None or edge_low <= 0:
+        # stricter than the row-level Wilson test: the edge must survive resampling whole forecast dates
+        ok, reason = False, "edge_not_robust_to_date_clustering"
     elif mean_excess is None or mean_excess <= 0:
         ok, reason = False, "no_excess_return"
     else:
         ok, reason = True, "validated"
     return (TENANT, strategy_id, horizon, family, n, hits, (hits / n) if n else None, lo, hi, base, mean_signed,
             mean_excess, int(ok), reason, min((s["entry"] for s in samples), default=None),
-            max((s["exit"] for s in samples), default=None), now)
+            max((s["exit"] for s in samples), default=None), now, edge_low, clusters)
 
 
 def compute_performance(conn: sqlite3.Connection, closes: _Closes, *, now: str) -> list[dict[str, Any]]:
     conn.execute(PERF_DDL)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(strategy_forward_performance)")}
+    for col, kind in EXTRA_COLUMNS:
+        if col not in have:
+            conn.execute(f"ALTER TABLE strategy_forward_performance ADD COLUMN {col} {kind}")
     groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for sid, horizon, signed, ret, excess, entry_date, exit_date, target, direction in conn.execute(
             "SELECT p.strategy_id, p.horizon, o.return_pct, o.actual_return, o.residual_alpha, "
@@ -206,9 +240,11 @@ def compute_performance(conn: sqlite3.Connection, closes: _Closes, *, now: str) 
         groups.setdefault((f"discovery:{stype}", f"{h}s", "discovery"), []).append(
             {"signed": ret, "ret": ret, "excess": excess, "entry": entry_date, "exit": exit_date})
     rows = [_perf_row(sid, h, fam, samples, now) for (sid, h, fam), samples in sorted(groups.items())]
-    conn.executemany(f"INSERT OR REPLACE INTO strategy_forward_performance VALUES ({','.join('?' * 17)})", rows)
     cols = [r[1] for r in conn.execute("PRAGMA table_info(strategy_forward_performance)")]
-    return [dict(zip(cols, r)) for r in rows]
+    names = cols[:17] + [c for c, _ in EXTRA_COLUMNS]
+    conn.executemany(f"INSERT OR REPLACE INTO strategy_forward_performance ({', '.join(names)}) "
+                     f"VALUES ({','.join('?' * len(names))})", rows)
+    return [dict(zip(names, r)) for r in rows]
 
 
 def build_consensus(conn: sqlite3.Connection, perf: list[dict[str, Any]], *, now: str,

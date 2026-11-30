@@ -18,10 +18,18 @@ CONTRACT = "alpha-engine-forecasts/v1"
 MIN_FORWARD_SESSIONS = 20   # forecast dates (clusters) before forward coverage can be judged
 TARGET = {"80": 0.80, "50": 0.50}
 
+def _current_method() -> str:
+    from app.forecast.price_range import METHOD
+
+    return METHOD
+
+
 METHOD_NOTE = {
-    "method": "price_range/v1",
-    "range": "close x (1 + z_q x sigma_63d x sqrt(h)); z_q = empirical quantiles of standardized h-session "
-             "outcomes pooled over the active universe, using only outcomes realized by the forecast date",
+    "method": "price_range/v2",
+    "range": "close x (1 + z_q x sigma x sqrt(h)); sigma = sqrt(0.5 s63^2 + 0.5 s252^2) (63-session daily "
+             "volatility shrunk toward the stock's 252-session volatility); z_q = empirical quantiles of "
+             "standardized h-session outcomes pooled over the active universe, using only outcomes realized "
+             "by the forecast date",
     "quantiles": [0.10, 0.25, 0.50, 0.75, 0.90],
     "median": "historical median drift over the horizon, not a directional view",
     "not_forecast": {"direction": "no validated directional skill",
@@ -30,9 +38,29 @@ METHOD_NOTE = {
 }
 
 
+def _experimental(r: dict[str, Any]) -> dict[str, Any] | None:
+    import json
+
+    raw = r.get("experimental_json")
+    if not raw:
+        return None
+    exp = json.loads(raw)
+    from app.research.findings import load
+
+    f = load() or {}
+    h01 = next((x for x in f.get("hypotheses", []) if x["id"] == "H01"), None)
+    if h01:
+        exp["historical_reliability"] = {k: h01.get(k) for k in (
+            "evidence", "hit_vs_median", "hit_ci95", "rank_ic", "ic_t_nw", "p_holm", "nonoverlapping_dates",
+            "min_detectable_ic_80pct_power", "supported")}
+        exp["historical_reliability"]["panel"] = f.get("panel", {}).get("first"), f.get("panel", {}).get("last")
+    return exp
+
+
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     c = float(r["close"])
     return {"ticker": r["ticker"], "horizon_sessions": r["horizon_sessions"], "feature_session": r["feature_session"],
+            "method": r.get("method"), "experimental_direction": _experimental(r),
             "close": c, "lower80": r["lower80"], "lower50": r["lower50"], "median": r["median"], "upper50": r["upper50"],
             "upper80": r["upper80"], "median_move_pct": r["median"] / c - 1.0,
             "lower80_move_pct": r["lower80"] / c - 1.0, "upper80_move_pct": r["upper80"] / c - 1.0,
@@ -47,7 +75,8 @@ def _forward(conn: sqlite3.Connection, horizon: int | None) -> list[dict[str, An
     where, params = ("AND horizon_sessions = ?", (horizon,)) if horizon else ("", ())
     rows = fetch_all(conn, f"SELECT horizon_sessions, feature_session, AVG(inside80) AS c80, AVG(inside50) AS c50, "
                            f"COUNT(*) AS n, AVG((upper80 - lower80) / close) AS w80 FROM price_range_forecasts "
-                           f"WHERE evaluated_at IS NOT NULL {where} GROUP BY 1, 2", params) or []
+                           f"WHERE evaluated_at IS NOT NULL AND method = ? {where} GROUP BY 1, 2",
+                     (_current_method(), *params)) or []
     out = []
     for h in sorted({r["horizon_sessions"] for r in rows}):
         rs = [r for r in rows if r["horizon_sessions"] == h]
@@ -71,7 +100,9 @@ def _forward(conn: sqlite3.Connection, horizon: int | None) -> list[dict[str, An
 
 
 def _historical(conn: sqlite3.Connection, horizon: int | None) -> list[dict[str, Any]]:
-    row = fetch_one(conn, "SELECT run_id FROM price_range_calibration ORDER BY computed_at DESC LIMIT 1")
+    row = fetch_one(conn, "SELECT run_id FROM price_range_calibration WHERE method = ? ORDER BY computed_at DESC LIMIT 1",
+                    (_current_method(),)) or fetch_one(conn, "SELECT run_id FROM price_range_calibration "
+                                                             "ORDER BY computed_at DESC LIMIT 1")
     if not row:
         return []
     where, params = ("AND horizon_sessions = ?", (horizon,)) if horizon else ("", ())
@@ -95,9 +126,15 @@ def build_forecasts(conn: sqlite3.Connection, *, ticker: str | None = None, hori
                         latest=page_dict(dataset_status="unavailable", as_of=None, total=None, limit=limit,
                                          offset=offset, rows=[]), calibration={"historical_simulation": [],
                                                                                 "forward": []}, history=None)
-    latest = (fetch_one(conn, "SELECT MAX(feature_session) AS s FROM price_range_forecasts") or {}).get("s")
+    method = _current_method()
+    latest = (fetch_one(conn, "SELECT MAX(feature_session) AS s FROM price_range_forecasts WHERE method = ?",
+                        (method,)) or {}).get("s")
+    if latest is None:  # the current method has not run yet: show the newest forecasts of any method
+        method = (fetch_one(conn, "SELECT method FROM price_range_forecasts ORDER BY feature_session DESC LIMIT 1")
+                  or {}).get("method")
+        latest = (fetch_one(conn, "SELECT MAX(feature_session) AS s FROM price_range_forecasts") or {}).get("s")
     symbol = (ticker or "").strip().upper()
-    filters, params = ["feature_session = ?"], [latest]
+    filters, params = ["feature_session = ?", "method = ?"], [latest, method]
     if symbol:
         filters.append("ticker = ?"); params.append(symbol)
     if h:
@@ -119,4 +156,16 @@ def build_forecasts(conn: sqlite3.Connection, *, ticker: str | None = None, hori
         latest=page_dict(dataset_status="current" if rows else "empty", as_of=latest, total=total, limit=limit,
                          offset=offset, rows=[_row(r) for r in rows]),
         calibration={"historical_simulation": _historical(conn, h), "forward": _forward(conn, h)},
-        history=history)
+        research_lab=_lab(), history=history)
+
+
+def _lab() -> dict[str, Any] | None:
+    """Out-of-universe test of the range method and the variant comparison (survivorship-free panel)."""
+    from app.research.findings import load
+
+    f = load()
+    if not f:
+        return None
+    return {"evidence": "historical_simulation", "panel": f["panel"], "data_quality": f["data_quality"],
+            "price_range_out_of_universe": f["price_range_out_of_universe"],
+            "price_range_variants": f["price_range_variants"]}

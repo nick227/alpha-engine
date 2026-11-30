@@ -149,7 +149,9 @@ def test_strongest_experimental_results_are_always_visible_with_limitations(tmp_
     out = S.build_summary(conn)
     assert out["headline"]["status"] == "no_verified_result"  # qualification unchanged
     top = out["strongest_experimental"]
-    assert [t["label"] for t in top] == ["s1 7d"]
+    assert top[0]["label"] == "s1 7d"
+    assert "tiny 7d" not in [t["label"] for t in top]  # too few rows to rank
+    assert any(t["family"] == "research_lab" for t in top)  # packaged lab results are visible, unvalidated
     assert top[0]["edge_vs_baseline"] == pytest.approx(0.9 - 0.8) and top[0]["verified"] is False
     assert any("historical simulation" in l for l in top[0]["limitations"])
     assert any("not validated" in l for l in top[0]["limitations"])
