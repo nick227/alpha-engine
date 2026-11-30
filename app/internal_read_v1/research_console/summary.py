@@ -324,6 +324,14 @@ def _compute(conn: sqlite3.Connection, tenant_id: str) -> dict[str, Any]:
         findings.append({"kind": "price_range", "as_of": ranges["historical_simulation"][0]["computed_at"],
                          "verified": False, "evidence": "historical_simulation",
                          "finding": "price_range/v1 walk-forward: " + "; ".join(parts) + " — see /api/console/forecasts"})
+    lab = _research_lab()
+    if lab:
+        best = max(lab["hypotheses"], key=lambda r: r.get("ic_t_nw") or -9)
+        findings.append({"kind": "research_lab", "as_of": lab["panel"]["last"], "verified": False,
+                         "evidence": "historical_simulation",
+                         "finding": f"{lab['tests']} pre-registered hypotheses on a survivorship-free "
+                                    f"{int(lab['panel']['names_per_date'])}-name panel: {len(lab['supported'])} supported; "
+                                    f"strongest {best['id']} {best['name']} (rank IC {best['rank_ic']:+.3f}, t {best['ic_t_nw']:.2f})"})
     suspect = [d for d in discovery if d["quality"] == "suspect"]
     if suspect:
         findings.append({"kind": "data_quality", "as_of": None, "verified": None, "evidence": "historical_simulation",
@@ -358,6 +366,7 @@ def _compute(conn: sqlite3.Connection, tenant_id: str) -> dict[str, Any]:
                       "publication": "holdout baseline rate stored with each research publication"},
         "forecast_error": _forecast_error(conn, tenant_id),
         "price_range_forecasts": ranges,
+        "research_lab": _research_lab(),
         "strategy_effectiveness": {"forward": forward_perf, "predictions": by_strategy, "discovery": discovery,
                                    "calibration": _calibration(conn, tenant_id)},
         "ml": ml,
@@ -398,6 +407,18 @@ def strongest_experimental(body: dict[str, Any]) -> list[dict[str, Any]]:
         cands.append(("forward_strategy", {**g, "edge_vs_baseline": (g["hit_rate"] - g["baseline_always_up"])
                       if g.get("hit_rate") is not None and g.get("baseline_always_up") is not None else None},
                       f"{g['strategy']} {g['horizon']}"))
+    lab = body.get("research_lab") or {}
+    for hyp in lab.get("hypotheses", []):
+        if hyp.get("hit_vs_median") is None:
+            continue
+        cands.append(("research_lab", {"evidence": "historical_simulation", "n": hyp.get("nonoverlapping_dates"),
+                      "hit_rate": hyp["hit_vs_median"], "baseline_always_up": 0.5,
+                      "edge_vs_baseline": hyp["hit_vs_median"] - 0.5, "hit_rate_ci95": hyp.get("hit_ci95"),
+                      "mean_signed_return": hyp.get("decile_spread"), "verified": False,
+                      "validation": "supported" if hyp["supported"] else f"not supported (Holm p = {hyp.get('p_holm')})",
+                      "quality_flags": [f"n is non-overlapping forecast dates; minimum detectable rank IC "
+                                        f"{hyp.get('min_detectable_ic_80pct_power') or 0:.3f} at 80% power"]},
+                      f"{hyp['id']} {hyp['name']} ({hyp['horizon_sessions']} sessions)"))
     pub = body["research_publication"]
     if pub.get("holdout_hit_rate") is not None and pub.get("baseline_always_up") is not None:
         cands.append(("research_publication", {**pub, "n": pub.get("holdout_signals"), "hit_rate": pub["holdout_hit_rate"],
@@ -405,7 +426,7 @@ def strongest_experimental(body: dict[str, Any]) -> list[dict[str, Any]]:
                       pub["strategy"]))
     ranked = []
     for family, g, label in cands:
-        if g.get("edge_vs_baseline") is None or (g.get("n") or 0) < EXPERIMENTAL_MIN_N:
+        if g.get("edge_vs_baseline") is None or (g.get("n") or 0) < (5 if family == "research_lab" else EXPERIMENTAL_MIN_N):
             continue
         ranked.append({"label": label, "family": family, "evidence": g.get("evidence"), "n": g.get("n"),
                        "hit_rate": g.get("hit_rate"), "baseline_always_up": g.get("baseline_always_up"),
@@ -416,6 +437,19 @@ def strongest_experimental(body: dict[str, Any]) -> list[dict[str, Any]]:
                        "validation": g.get("validation"), "limitations": _limitations(g, family=family)})
     ranked.sort(key=lambda r: r["edge_vs_baseline"], reverse=True)
     return ranked[:EXPERIMENTAL_LIMIT]
+
+
+def _research_lab() -> dict[str, Any] | None:
+    """Pre-registered hypotheses on the survivorship-free panel (packaged lab results)."""
+    from app.research.findings import load
+
+    f = load()
+    if not f:
+        return None
+    return {"evidence": "historical_simulation", "registered": f["registered"], "panel": f["panel"],
+            "data_quality": f["data_quality"], "tests": f["tests"], "supported": f["supported"],
+            "hypotheses": f["hypotheses"],
+            "note": "every registered test is reported, pass or fail; p-values are adjusted across all of them"}
 
 
 def _key(conn: sqlite3.Connection, tenant_id: str) -> str:

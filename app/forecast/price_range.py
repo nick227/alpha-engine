@@ -1,9 +1,10 @@
-"""Stock-specific price-range forecasts (price_range/v1).
+"""Stock-specific price-range forecasts (price_range/v2).
 
 The one forecasting method that passed a walk-forward test in the 2026-11-29 assessment: a
 volatility-scaled range. For ticker i at the close of session T and horizon H sessions,
 
-    sigma_i  = std of daily returns over the 63 sessions through T
+    sigma_i  = sqrt(0.5 s63^2 + 0.5 s252^2): the stock's 63-session daily volatility shrunk toward its own
+               252-session volatility (v2; v1 used s63 alone and under-covered low-volatility stocks)
     z_q      = empirical quantile q of standardized H-session outcomes  r / (sigma * sqrt(H)),
                pooled over the universe, using ONLY outcomes realized by T
     range_q  = close_T * (1 + z_q * sigma_i * sqrt(H))
@@ -32,7 +33,11 @@ from typing import Any
 
 import numpy as np
 
-METHOD = "price_range/v1"
+METHOD = "price_range/v2"
+LONG_VOL_WINDOW = 252
+LONG_VOL_MIN_OBS = 120
+# v1 -> v2 (2026-11-29, survivorship-free panel, 1,000 names, out of sample): interval score improved
+# t = -4.7 (5 sessions) and -3.2 (21), coverage spread across volatility quintiles 6.1 -> 2.8 points (5).
 TENANT = "default"
 HORIZONS = (5, 21)
 QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
@@ -58,6 +63,7 @@ CREATE TABLE IF NOT EXISTS price_range_forecasts (
     calibration_n INTEGER NOT NULL,
     calibration_start TEXT, calibration_end TEXT,
     realized_session TEXT, realized_close REAL, inside80 INTEGER, inside50 INTEGER, evaluated_at TEXT,
+    experimental_json TEXT,
     PRIMARY KEY (ticker, feature_session, horizon_sessions, method)
 );
 CREATE INDEX IF NOT EXISTS idx_price_range_session ON price_range_forecasts(feature_session, horizon_sessions);
@@ -78,6 +84,35 @@ CREATE TABLE IF NOT EXISTS price_range_calibration (
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(DDL)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(price_range_forecasts)")}
+    if "experimental_json" not in cols:
+        conn.execute("ALTER TABLE price_range_forecasts ADD COLUMN experimental_json TEXT")
+
+
+# Experimental directional reading attached to 5-session forecasts: the strongest (but unsupported)
+# pre-registered directional hypothesis, H01 short-term reversal. Relative to the universe, not absolute.
+REVERSAL_HORIZON = 5
+
+
+def reversal_readings(closes: np.ndarray, tickers: list[str], at: int) -> dict[str, dict[str, Any]]:
+    """Percentile of each name's 5-session return across the universe at `at` (0 = weakest)."""
+    if at < REVERSAL_HORIZON:
+        return {}
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r5 = closes[at] / closes[at - REVERSAL_HORIZON] - 1.0
+    ok = np.isfinite(r5)
+    if ok.sum() < 10:
+        return {}
+    ranks = r5[ok].argsort().argsort() / (ok.sum() - 1)
+    out, k = {}, 0
+    for j, t in enumerate(tickers):
+        if ok[j]:
+            p = float(ranks[k]); k += 1
+            tilt = ("above the universe median" if p <= 1 / 3 else
+                    "below the universe median" if p >= 2 / 3 else "no tilt (middle third)")
+            out[t] = {"signal": "H01 short-term reversal", "return_5_sessions": float(r5[j]), "percentile": p,
+                      "tilt": tilt, "relative_to": "the active universe, next 5 sessions", "qualified": False}
+    return out
 
 
 # ── data ──────────────────────────────────────────────────────────────────────
@@ -128,7 +163,11 @@ def daily_vol(closes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         n = np.sum(~np.isnan(w), axis=0)
         s = np.nanstd(w, axis=0, ddof=1)
         sig[i] = np.where(n >= VOL_MIN_OBS, s, np.nan)
-    return r, sig
+    import pandas as pd
+
+    long = pd.DataFrame(r).rolling(LONG_VOL_WINDOW, min_periods=LONG_VOL_MIN_OBS).std().values
+    blended = np.sqrt(0.5 * sig ** 2 + 0.5 * np.where(np.isfinite(long), long, sig) ** 2)
+    return r, blended
 
 
 def standardized_outcomes(closes: np.ndarray, sig: np.ndarray, rets: np.ndarray, h: int, *, upto: int) -> np.ndarray:
@@ -226,13 +265,15 @@ def persist(conn: sqlite3.Connection, fc: dict[int, dict[str, Any]], backtests: 
             continue
         zq = json.dumps({str(q): v for q, v in f["z_quantiles"].items()})
         for r in f["rows"]:
+            exp = r.get("experimental")
             cur = conn.execute(
                 "INSERT OR IGNORE INTO price_range_forecasts (ticker, feature_session, horizon_sessions, method, run_id, "
                 "created_at, close, sigma_daily, lower80, lower50, median, upper50, upper80, z_quantiles_json, "
-                "calibration_n, calibration_start, calibration_end) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "calibration_n, calibration_start, calibration_end, experimental_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (r["ticker"], session, h, METHOD, run_id, now, r["close"], r["sigma_daily"], r["lower80"], r["lower50"],
                  r["median"], r["upper50"], r["upper80"], zq, f["calibration_n"], f["calibration_start"],
-                 f["calibration_end"]))
+                 f["calibration_end"], json.dumps(exp) if exp else None))
             written += cur.rowcount
     for b in backtests:
         if not b.get("forecasts"):
@@ -324,9 +365,13 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
             fc = forecast(dates, closes, kept)
             # forecasts only for tickers whose own last bar is the session
             current = {t for j, t in enumerate(kept) if np.isfinite(closes[-1, j])}
-            for f in fc.values():
+            readings = reversal_readings(closes, kept, len(dates) - 1)
+            for h, f in fc.items():
                 if "rows" in f:
                     f["rows"] = [r for r in f["rows"] if r["ticker"] in current]
+                    if h == REVERSAL_HORIZON:
+                        for r in f["rows"]:
+                            r["experimental"] = readings.get(r["ticker"])
             backtests = [backtest_coverage(dates, closes, kept, h) for h in HORIZONS]
             rec.update(feature_session=session, tickers=len(tickers),
                        forecasts={h: len(f.get("rows", [])) for h, f in fc.items()},
