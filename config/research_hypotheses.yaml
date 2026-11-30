@@ -1,0 +1,30 @@
+# Pre-registered hypotheses for the survivorship-free panel (app.research). Registered 2026-11-29,
+# BEFORE the panel was built or inspected. Sign and horizon are fixed here; every test listed is
+# counted in the multiple-testing adjustment (Holm and Benjamini-Hochberg), pass or fail.
+# Target: forward return demeaned across the date's point-in-time universe (horizon in sessions).
+registered: "2026-11-29"
+alpha: 0.05
+single_factor:
+  - {id: H01, name: short-term reversal (5d), feature: r5, sign: -1, horizon: 5}
+  - {id: H02, name: 1-day reversal, feature: r1, sign: -1, horizon: 5}
+  - {id: H03, name: 1-month reversal, feature: r21, sign: -1, horizon: 21}
+  - {id: H04, name: 12-1 momentum, feature: mom_12_1, sign: 1, horizon: 21}
+  - {id: H05, name: 6-month momentum, feature: r126, sign: 1, horizon: 21}
+  - {id: H06, name: low volatility, feature: vol63, sign: -1, horizon: 21}
+  - {id: H07, name: low idiosyncratic volatility, feature: idio63, sign: -1, horizon: 21}
+  - {id: H08, name: lottery (MAX) effect, feature: max21, sign: -1, horizon: 21}
+  - {id: H09, name: low beta, feature: beta63, sign: -1, horizon: 21}
+  - {id: H10, name: RSI(14) mean reversion, feature: rsi14, sign: -1, horizon: 21}
+  - {id: H11, name: proximity to 126-day high, feature: dist_high126, sign: 1, horizon: 21}
+composite:
+  - {id: H12, name: defensive + reversal composite, horizon: 21,
+     parts: [{feature: r21, sign: -1}, {feature: vol63, sign: -1}, {feature: idio63, sign: -1}, {feature: max21, sign: -1}]}
+models:  # walk-forward: retrain every 21 sessions on the trailing 252 sessions, purge = horizon
+  - {id: H13, name: ridge on within-date ranks, kind: ridge, horizon: 5}
+  - {id: H14, name: ridge on within-date ranks, kind: ridge, horizon: 21}
+  - {id: H15, name: gradient boosting on within-date ranks, kind: gbm, horizon: 5}
+  - {id: H16, name: gradient boosting on within-date ranks, kind: gbm, horizon: 21}
+acceptance:  # all must hold for a hypothesis to count as supported
+  - Newey-West t of the per-date rank IC on non-overlapping dates, Holm-adjusted p < alpha
+  - block-bootstrap 95% interval of the top-minus-bottom decile spread excludes zero
+  - same sign in both halves of the sample

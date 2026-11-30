@@ -1,6 +1,6 @@
 # Alpha Engine forecasts (`alpha-engine-forecasts/v1`)
 
-`GET /api/console/forecasts` — stock-specific price-range forecasts (`price_range/v1`), the one
+`GET /api/console/forecasts` — stock-specific price-range forecasts (`price_range/v2` since 2026-11-29; `v1` rows are kept), the one
 forecasting method validated out of sample (assessment 2026-11-29). Research-console envelope
 (`section: "forecasts"`). Code: `app/forecast/price_range.py`, `app/internal_read_v1/research_console/forecasts.py`.
 
@@ -19,7 +19,9 @@ For each active-universe ticker at the close of the latest session T, for h = 5 
 | `lower50`, `upper50` | 50% price range |
 | `median`, `median_move_pct` | historical median drift over h sessions — **not a directional view** |
 | `width80_pct`, `width50_pct`, `lower80_move_pct`, `upper80_move_pct` | the ranges as % of the close |
-| `sigma_daily` | trailing 63-session daily volatility used to scale the range |
+| `sigma_daily` | daily volatility used to scale the range: v2 = sqrt(0.5·s63² + 0.5·s252²) |
+| `method` | `price_range/v2` (rows of earlier methods stay stored; the section serves the current method) |
+| `experimental_direction` (5-session rows) | **research signal, not a forecast of direction**: H01 short-term reversal — `tilt` relative to the universe median (`above the universe median` / `below the universe median` / `no tilt (middle third)`), `percentile`, `return_5_sessions`, `qualified: false`, and `historical_reliability` (hit vs median 50.8%, rank IC +0.018, t 0.94, Holm p 1.0, `supported: false`). Show it labelled "experimental, not supported"; never as the stock's direction |
 | `outcome` (history) | `realized_session`, `realized_close`, `inside80`, `inside50` once matured |
 
 `method.not_forecast` states it explicitly: no direction (no validated skill), no price target, no
@@ -27,6 +29,11 @@ confidence number. The range's measured coverage *is* its reliability. Show the 
 the close, the median as "typical drift", and the coverage next to it.
 
 ## Reliability
+
+`research_lab` — the survivorship-free out-of-universe test (1,000 names, 2025-02 → 2026-11, later-delisted
+stocks included): coverage and width by volatility quintile, price, liquidity, market volatility and trend,
+quarter, per-stock calibration; the variant comparison that selected v2; dataset quality checks.
+Full write-up: `docs/research/2026-11-29-survivorship-free-results.md`.
 
 `calibration.historical_simulation[]` — the method's own walk-forward test over the last year of stored
 history, recomputed every run: `coverage80` with a date-clustered 95% interval, `coverage50`, mean widths,
