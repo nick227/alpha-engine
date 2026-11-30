@@ -1,7 +1,7 @@
 """Packaged research-lab findings served by the research APIs (no production computation).
 
 `package` condenses the lab's result files (pre-registered hypotheses, price-range evaluation and
-variants, data-quality checks) into app/research/data/pit_findings.json, which ships with the code;
+variants, data-quality checks) into app/research/findings_data/pit_findings.json, which ships with the code;
 `load()` reads it. Everything in it is historical simulation on the survivorship-free panel.
 
     python -m app.research.findings package
@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-FILE = Path(__file__).resolve().parent / "data" / "pit_findings.json"
+FILE = Path(__file__).resolve().parent / "findings_data" / "pit_findings.json"
 
 
 def _mde(ic: dict[str, Any]) -> float | None:
