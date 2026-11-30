@@ -7,6 +7,14 @@ across the date's universe. Windows containing a one-day move beyond +/-50% are 
 (corporate-action or data discontinuities).
 
     python -m app.research.pit_features build [--top 1000]
+    python -m app.research.pit_features build-dataset [--top 1000] [--snapshot railway-copy.db] [--name pit_v1]
+
+build-dataset adds, on the same rows and with the same leakage rules, every series in
+config/research_series.yaml: cross-asset returns (pit_bars), FRED values as known at each session
+(observations.asof over ALFRED vintages), production discovery features (feature_snapshot from a verified
+Railway snapshot), the price_range/v2 sigma and standardized-move labels z{h} for range coverage. Output:
+yearly Parquet partitions plus manifest.json (code commit, registry hash, input hashes, columns, coverage,
+row counts and a content hash), so every Phase 2 result names the exact dataset it used.
 """
 from __future__ import annotations
 
@@ -14,6 +22,7 @@ import argparse
 import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -35,8 +44,8 @@ def load_panels(conn: sqlite3.Connection) -> dict[str, pd.DataFrame]:
     return panels
 
 
-def build(top: int = 1000) -> pd.DataFrame:
-    conn = sqlite3.connect(f"file:{WAREHOUSE}?mode=ro", uri=True)
+def build(top: int = 1000, *, warehouse: Path = WAREHOUSE, out: Path | None = OUT) -> pd.DataFrame:
+    conn = sqlite3.connect(f"file:{warehouse}?mode=ro", uri=True)
     P = load_panels(conn)
     c, o, h, l, v = P["c"], P["o"], P["h"], P["l"], P["v"]
     r = c.pct_change(fill_method=None)
@@ -94,8 +103,165 @@ def build(top: int = 1000) -> pd.DataFrame:
         long[f"y{hz}_dm"] = long[f"y{hz}"] - long.groupby("d")[f"y{hz}"].transform("mean")
     delisted = {r[0] for r in conn.execute("SELECT ticker FROM pit_tickers WHERE active = 0")}
     long["later_delisted"] = long.ticker.isin(delisted)
-    long.to_pickle(OUT)
+    if out is not None:
+        long.to_pickle(out)
     return long
+
+
+# ── multivariate dataset ────────────────────────────────────────────────────────────────────────────
+DATASETS = WAREHOUSE.parent / "datasets"
+KEYS = ["d", "ticker"]
+
+
+def _closes(conn: sqlite3.Connection, tickers: list[str]) -> pd.DataFrame:
+    marks = ",".join("?" * len(tickers))
+    bars = pd.read_sql(f"SELECT d, ticker, c FROM pit_bars WHERE ticker IN ({marks})", conn, params=tickers)
+    return bars.pivot(index="d", columns="ticker", values="c").sort_index()
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 22), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def content_hash(df: pd.DataFrame) -> str:
+    """Order-independent of storage: rows sorted by (d, ticker), columns sorted, values hashed exactly."""
+    import hashlib
+
+    frame = df.sort_values(KEYS).reset_index(drop=True)[sorted(df.columns)]
+    h = hashlib.sha256(",".join(frame.columns).encode())
+    h.update(pd.util.hash_pandas_object(frame, index=False).to_numpy().tobytes())
+    return h.hexdigest()
+
+
+def _commit() -> dict[str, Any]:
+    import subprocess
+
+    root = Path(__file__).resolve().parents[2]
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--", "app", "config"], cwd=root,
+                                    capture_output=True, text=True).stdout.strip())
+        return {"commit": head or None, "dirty": dirty}
+    except OSError:
+        return {"commit": None, "dirty": None}
+
+
+def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations: Path | None = None,
+                  snapshot: Path | None = None, out_dir: Path = DATASETS, name: str = "pit_v1",
+                  registry_path: Path | None = None) -> dict[str, Any]:
+    from app.forecast import price_range as PR
+    from app.research import observations as O
+
+    reg_path = Path(registry_path or O.REGISTRY)
+    reg = O.registry(reg_path)
+    df = build(top, warehouse=warehouse, out=None)
+    conn = sqlite3.connect(f"file:{warehouse}?mode=ro", uri=True)
+    sessions = [r[0] for r in conn.execute("SELECT DISTINCT d FROM pit_bars ORDER BY d")]
+    pos = {d: i for i, d in enumerate(sessions)}
+
+    # cross-asset returns: market-wide, known at each session's close
+    xa_ids = [e["id"] for e in reg["series"]["cross_asset"]["entries"]]
+    xa = _closes(conn, xa_ids).reindex(sessions)
+    date_cols: dict[str, pd.Series] = {}
+    for t in xa_ids:
+        if t in xa:
+            for k in (5, 21):
+                date_cols[f"xa_{t}_r{k}"] = xa[t] / xa[t].shift(k) - 1
+
+    # FRED as known at each session (vintages; next-session rule), level and 21-session change
+    inputs: list[dict[str, Any]] = [{"role": "bars", "path": str(warehouse), "sha256": _sha256(warehouse)}]
+    if observations is not None:
+        oconn = sqlite3.connect(f"file:{observations}?mode=ro", uri=True)
+        for sid in O.fred_ids(reg):
+            v = O.asof(O.load(oconn, sid), sessions)
+            if v.notna().any():
+                date_cols[f"mac_{sid}"] = v
+                date_cols[f"mac_{sid}_chg21"] = v - v.shift(21)
+        oconn.close()
+        inputs.append({"role": "observations", "path": str(observations), "sha256": _sha256(observations)})
+    dates = pd.DataFrame(date_cols, index=pd.Index(sessions, name="d")).reset_index()
+    df = df.merge(dates, on="d", how="left")
+
+    # price_range/v2 sigma (trailing) and standardized forward moves: the inputs of range coverage
+    tick = sorted(df.ticker.unique())
+    cm = _closes(conn, tick).reindex(index=sessions, columns=tick)
+    rets, sig = PR.daily_vol(cm.to_numpy())
+    sig_df = pd.DataFrame(sig, index=sessions, columns=tick)
+    disc = pd.DataFrame(np.isnan(rets), index=sessions, columns=tick)
+    extra = {"sigma_v2": sig_df}
+    for hz in HORIZONS:
+        fwd = cm.shift(-hz) / cm - 1
+        broken = disc.astype(int).rolling(hz).sum().shift(-hz) > 0
+        extra[f"z{hz}"] = (fwd / (sig_df * np.sqrt(hz))).mask(broken)
+    idx = pd.MultiIndex.from_frame(df[KEYS])
+    for k, frame in extra.items():
+        df[k] = frame.stack(future_stack=True).reindex(idx).to_numpy()
+    conn.close()
+
+    # production discovery features, joined on the feature session they describe
+    fs_cols: list[str] = []
+    if snapshot is not None:
+        spec = reg["series"]["production_feature_snapshot"]
+        sconn = sqlite3.connect(f"file:{snapshot}?mode=ro", uri=True)
+        cols = spec["columns"]
+        fs = pd.read_sql(f"SELECT id, symbol AS ticker, as_of_date AS d, {', '.join(cols)} FROM feature_snapshot "
+                         f"WHERE as_of_date BETWEEN ? AND ?", sconn, params=(sessions[0], sessions[-1]))
+        sconn.close()
+        fs = fs.sort_values("id").drop_duplicates(KEYS, keep="last").drop(columns="id")
+        fs = fs.rename(columns={c: f"fs_{c}" for c in cols})
+        fs["fs_in_universe"] = True
+        df = df.merge(fs, on=KEYS, how="left")
+        df["fs_in_universe"] = df["fs_in_universe"].fillna(False).astype(bool)
+        fs_cols = [f"fs_{c}" for c in cols] + ["fs_in_universe"]
+        inputs.append({"role": "production_snapshot", "path": str(snapshot), "sha256": _sha256(snapshot)})
+
+    df = df.sort_values(KEYS).reset_index(drop=True)
+    labels = [c for c in df.columns if c.startswith("y") and c[1:].split("_")[0].isdigit()] + [f"z{h}" for h in HORIZONS]
+    features = [c for c in df.columns if c not in KEYS + labels + ["later_delisted"]]
+    target = Path(out_dir) / name
+    if target.exists():
+        import shutil
+
+        shutil.rmtree(target)
+    years = {}
+    for y, g in df.groupby(df.d.str[:4]):
+        part = target / f"year={y}"
+        part.mkdir(parents=True, exist_ok=True)
+        g.to_parquet(part / "part-0.parquet", index=False)
+        years[y] = int(len(g))
+    manifest = {
+        "name": name, "schema": "alpha-engine-research-dataset/v1",
+        "created_at": pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds"),
+        "code": _commit(), "registry": {"path": str(reg_path), "sha256": _sha256(reg_path), "version": reg.get("version")},
+        "inputs": inputs, "universe": {"top_by_median_dollar_volume": top, "min_close": 5, "min_history_sessions": 60,
+                                       "survivorship_free": True},
+        "adjustment_basis": "pit.db: split-adjusted, not dividend-adjusted; feature_snapshot: yfinance split+dividend",
+        "knowable_rules": {"bars": "session_close", "fred": "ALFRED realtime_start, used from the next session",
+                           "feature_snapshot": "close of as_of_date"},
+        "keys": KEYS, "features": features, "labels": labels, "production_snapshot_columns": fs_cols,
+        "rows": int(len(df)), "rows_by_year": years, "sessions": int(df.d.nunique()), "tickers": int(df.ticker.nunique()),
+        "first": df.d.min(), "last": df.d.max(),
+        "coverage": {c: round(float(df[c].notna().mean()), 4) for c in features + labels},
+        "content_sha256": content_hash(df),
+    }
+    (target / "manifest.json").write_text(json.dumps(manifest, indent=1, default=str))
+    return manifest
+
+
+def load_dataset(name: str = "pit_v1", out_dir: Path = DATASETS) -> tuple[pd.DataFrame, dict[str, Any]]:
+    target = Path(out_dir) / name
+    manifest = json.loads((target / "manifest.json").read_text())
+    parts = sorted(target.glob("year=*/part-0.parquet"))
+    df = pd.concat([pd.read_parquet(p) for p in parts], ignore_index=True)
+    if content_hash(df) != manifest["content_sha256"]:
+        raise ValueError(f"dataset {name} does not match its manifest content hash")
+    return df, manifest
 
 
 def main() -> int:
@@ -103,7 +269,21 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
     b.add_argument("--top", type=int, default=1000)
+    bd = sub.add_parser("build-dataset")
+    bd.add_argument("--top", type=int, default=1000)
+    bd.add_argument("--name", default="pit_v1")
+    bd.add_argument("--snapshot", type=Path, help="verified read-only copy of the Railway alpha.db")
+    bd.add_argument("--observations", type=Path, default=None)
     a = ap.parse_args()
+    if a.cmd == "build-dataset":
+        from app.research.observations import DB
+
+        obs = a.observations or (DB if DB.exists() else None)
+        m = build_dataset(a.top, observations=obs, snapshot=a.snapshot, name=a.name)
+        print(json.dumps({k: m[k] for k in ("name", "rows", "sessions", "tickers", "first", "last", "content_sha256")}))
+        print(json.dumps({"features": len(m["features"]), "labels": m["labels"],
+                          "low_coverage": {k: v for k, v in m["coverage"].items() if v < 0.5}}))
+        return 0
     df = build(a.top)
     print(json.dumps({"rows": len(df), "dates": int(df.d.nunique()), "tickers": int(df.ticker.nunique()),
                       "later_delisted_rows": int(df.later_delisted.sum()), "first": df.d.min(), "last": df.d.max(),

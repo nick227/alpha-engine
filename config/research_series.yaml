@@ -1,0 +1,118 @@
+# Research series and feature registry (Phase 1). The dataset builder (app/research/pit_features.py
+# build-dataset) reads every input it joins from here, so a series is described exactly once:
+# where it lives, how often it changes, when it is first knowable, why it might matter, and its licence.
+#
+# knowable rules (app/research/observations.py implements them):
+#   session_close   a daily bar or production output is known at the close of its own session
+#   realtime_start  a FRED/ALFRED vintage is known from the day it first appeared (its realtime_start).
+#                   ALFRED records the day, not the time, so it is used from the next session:
+#                   usable for session d when realtime_start < d (observations.asof strict=True).
+#                   Measured first-release lags (2026-11-29): FEDFUNDS median 31 days (factors.yaml used 7),
+#                   M2SL 45 (used 14), UNRATE 34 (35), ICSA 5 (7); revised later: ICSA 663/673 periods,
+#                   M2SL 153/154, UNRATE 73/154.
+#   max_ts_created  an event is known at the later of its stated timestamp and the time it was written
+#                   (70 production events are dated after they were written, some in 2031)
+#
+# Measured coverage of each store: docs/research/2026-11-29-data-inventory.md.
+version: 1
+
+series:
+  # ── FRED / ALFRED: every vintage, stored locally in observations.db (never the latest value only) ──
+  fred:
+    store: observations
+    knowable: realtime_start
+    licence: FRED terms of use (public data; some series carry source copyright, used for research only)
+    entries:
+      - {id: VIXCLS, frequency: daily, mechanism: "implied equity volatility: risk appetite and range width"}
+      - {id: DGS10, frequency: daily, mechanism: "long rate: discount rate for long-duration equity cash flows"}
+      - {id: DGS2, frequency: daily, mechanism: "policy-sensitive rate: expected near-term monetary stance"}
+      - {id: T10Y2Y, frequency: daily, mechanism: "curve slope: growth expectations, recession risk"}
+      - {id: DFII10, frequency: daily, mechanism: "real rate: valuation pressure on growth stocks"}
+      - {id: T5YIE, frequency: daily, mechanism: "breakeven inflation: inflation expectations, sector rotation"}
+      - {id: BAMLH0A0HYM2, frequency: daily, mechanism: "high-yield spread: credit stress, small-cap and leverage risk"}
+      - {id: BAMLC0A0CM, frequency: daily, mechanism: "investment-grade spread: broad funding conditions"}
+      - {id: ICSA, frequency: weekly, mechanism: "initial claims: labour-market turning points"}
+      - {id: FEDFUNDS, frequency: monthly, mechanism: "effective policy rate (monthly average, released about a month later)"}
+      - {id: M2SL, frequency: monthly, mechanism: "money supply growth: liquidity (released with a ~5-week lag)"}
+      - {id: UNRATE, frequency: monthly, mechanism: "unemployment rate: cycle position (first Friday of the next month)"}
+
+  # ── Cross-asset context: survivorship-free daily bars already in pit.db (pit_bars, split-adjusted) ──
+  cross_asset:
+    store: pit.db
+    knowable: session_close
+    licence: Polygon individual plan (personal research use)
+    entries:
+      - {id: SPY, mechanism: "market factor and the benchmark for excess returns"}
+      - {id: QQQ, mechanism: "growth/technology leadership"}
+      - {id: IWM, mechanism: "small-cap risk appetite"}
+      - {id: TLT, mechanism: "long Treasury prices: duration and flight to quality"}
+      - {id: IEF, mechanism: "intermediate Treasuries"}
+      - {id: HYG, mechanism: "high-yield credit prices: tradable credit stress"}
+      - {id: GLD, mechanism: "gold: real-rate and fear hedge"}
+      - {id: USO, mechanism: "crude oil: energy input costs and energy-sector earnings"}
+      - {id: UUP, mechanism: "US dollar: exporters' earnings translation"}
+      - {id: XLE, mechanism: "energy sector"}
+      - {id: XLF, mechanism: "financials: curve and credit sensitivity"}
+      - {id: XLK, mechanism: "technology sector"}
+
+  # ── Production outputs (read from a verified Railway snapshot, never from the live volume) ──
+  production_feature_snapshot:
+    store: railway_snapshot
+    table: feature_snapshot
+    knowable: session_close       # as_of_date is the feature session the row describes
+    columns: [return_63d, volatility_20d, price_percentile_252d, dollar_volume, volume_zscore_20d]
+    coverage: "daily 2024-01 -> 2026-04-11 and from 2026-11-27; the eligible universe production discovery scored"
+    licence: derived from Yahoo Finance data (personal research use)
+    mechanism: "production discovery inputs on the bars production actually used (yfinance basis), and the universe definition"
+
+  # ── Present but not joined: measured too sparse or empty (inventory 2026-11-29) ──
+  excluded:
+    - {id: events, reason: "5,383 rows over 14 feeds for about 8 tickers, 2023-12..2026-04; 70 dated after they were written"}
+    - {id: raw_events, reason: "3,422 rows; the same feeds"}
+    - {id: scored_events, reason: "3,654 rows for 8 tickers; inherits the raw event's time"}
+    - {id: fundamentals_snapshot, reason: "empty in every store"}
+    - {id: intraday_bars, reason: "7-10 tickers, stale since 2026-04"}
+
+# ── Feature catalogue: one entry per distinct mathematical definition ─────────────────────────────
+# Quantities computed in more than one way keep distinct names when the definitions differ, so neither
+# is silently replaced by the other. Only definitions verified equal on the same inputs are consolidated.
+feature_sets:
+  pit:                 # app/research/pit_features.py, survivorship-free panel (pit.db)
+    implementation: app.research.pit_features.FEATURES
+  discovery:           # production discovery features; reproduced by app.research.discovery_audit
+    implementation: app.discovery.autonomous.FEATURE_KEYS
+  price_context:       # daily technical strategies (app.core.price_context + daily_predictions.adx14)
+    implementation: app.engine.daily_predictions._CONTEXT_KEYS
+  ml_factors:          # strict FeatureBuilder (serving) and research_lab (training)
+    implementation: config/factors.yaml
+
+quantities:
+  rsi_14:
+    - {name: pit.rsi14, definition: "Wilder RSI: exponential smoothing alpha 1/14 over all prior closes"}
+    - {name: ml_factors.rsi_14, definition: "simple-average RSI over the last 14 changes; None when history is short"}
+    - {name: price_context.rsi_14, definition: "simple-average RSI over 14 changes; 50 when undefined (neutral fill)"}
+  volatility_20:
+    - {name: ml_factors.stock_vol20d, definition: "annualized std (ddof 0) of 20 log returns"}
+    - {name: discovery.volatility_20d, definition: "std (ddof 1) of the last 20 simple returns, not annualized"}
+    - {name: price_context.realized_volatility, definition: "std (ddof 0) of the simple returns inside a 20-bar lookback (19 returns); 0 when undefined (neutral fill)"}
+    - {name: pit.vol21, definition: "std (ddof 1) of 21 simple returns, min 15"}
+  volatility_long:
+    - {name: pit.vol63, definition: "std (ddof 1) of 63 simple returns, min 40"}
+    - {name: price_range.sigma_v2, definition: "sqrt(0.5 s63^2 + 0.5 s252^2) on stored sessions (app.forecast.price_range.daily_vol)"}
+  return_20:
+    - {name: ml_factors.stock_r20, definition: "log return over 20 sessions"}
+    - {name: discovery.return_20d, definition: "simple return over 20 stored rows"}
+    - {name: pit.r21, definition: "simple return over 21 sessions"}
+  return_63:
+    - {name: pit.r63, definition: "simple return over 63 sessions (pit.db, split-adjusted)"}
+    - {name: discovery.return_63d, definition: "simple return over 63 rows (yfinance basis)", same_formula_as: pit.r63}
+  zscore_20:
+    - {name: pit.z20, definition: "(close - mean20) / std20 with ddof 1"}
+    - {name: ml_factors.zscore_20d, definition: "(close - mean20) / std20 with ddof 0; 0 when std is 0"}
+    - {name: price_context.zscore_20, definition: "(close - mean20) / std20 with ddof 0; 0 when undefined (neutral fill)"}
+
+# Verified equivalences (consolidated: one implementation is the reference, the other is checked against it)
+equivalences:
+  - reference: app.discovery.feature_snapshot.build_feature_snapshot + app.discovery.autonomous._trend_features
+    reproduction: app.research.discovery_audit._row_features
+    check: "python -m app.research.discovery_audit check (mismatch share 0 on all 16 features, 2026-11-29)"
