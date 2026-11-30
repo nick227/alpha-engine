@@ -8,6 +8,7 @@ confidence are not forecast and are reported as such. Read-only.
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
@@ -57,22 +58,26 @@ def _experimental(r: dict[str, Any]) -> dict[str, Any] | None:
     return exp
 
 
-def _row(r: dict[str, Any]) -> dict[str, Any]:
+def _row(r: dict[str, Any], *, research: bool = False) -> dict[str, Any]:
     c = float(r["close"])
     return {"ticker": r["ticker"], "horizon_sessions": r["horizon_sessions"], "feature_session": r["feature_session"],
-            "method": r.get("method"), "experimental_direction": _experimental(r),
+            "method": r.get("method"), "experimental_direction": None if research else _experimental(r),
             "close": c, "lower80": r["lower80"], "lower50": r["lower50"], "median": r["median"], "upper50": r["upper50"],
             "upper80": r["upper80"], "median_move_pct": r["median"] / c - 1.0,
             "lower80_move_pct": r["lower80"] / c - 1.0, "upper80_move_pct": r["upper80"] / c - 1.0,
             "width80_pct": (r["upper80"] - r["lower80"]) / c, "width50_pct": (r["upper50"] - r["lower50"]) / c,
             "sigma_daily": r["sigma_daily"], "evidence": "forward",
-            "outcome": None if r.get("evaluated_at") is None else {
+            "outcome": None if research or r.get("evaluated_at") is None else {
                 "realized_session": r["realized_session"], "realized_close": r["realized_close"],
                 "inside80": bool(r["inside80"]), "inside50": bool(r["inside50"])}}
 
 
-def _forward(conn: sqlite3.Connection, horizon: int | None) -> list[dict[str, Any]]:
+def _forward(conn: sqlite3.Connection, horizon: int | None, cutoff: str | None = None) -> list[dict[str, Any]]:
     where, params = ("AND horizon_sessions = ?", (horizon,)) if horizon else ("", ())
+    if cutoff:
+        where += (" AND julianday(created_at) <= julianday(?) AND julianday(evaluated_at) <= julianday(?)"
+                  " AND feature_session <= ? AND realized_session <= ?")
+        params += (cutoff, cutoff, cutoff[:10], cutoff[:10])
     rows = fetch_all(conn, f"SELECT horizon_sessions, feature_session, AVG(inside80) AS c80, AVG(inside50) AS c50, "
                            f"COUNT(*) AS n, AVG((upper80 - lower80) / close) AS w80 FROM price_range_forecasts "
                            f"WHERE evaluated_at IS NOT NULL AND method = ? {where} GROUP BY 1, 2",
@@ -99,15 +104,18 @@ def _forward(conn: sqlite3.Connection, horizon: int | None) -> list[dict[str, An
     return out
 
 
-def _historical(conn: sqlite3.Connection, horizon: int | None) -> list[dict[str, Any]]:
-    row = fetch_one(conn, "SELECT run_id FROM price_range_calibration WHERE method = ? ORDER BY computed_at DESC LIMIT 1",
-                    (_current_method(),)) or fetch_one(conn, "SELECT run_id FROM price_range_calibration "
-                                                             "ORDER BY computed_at DESC LIMIT 1")
+def _historical(conn: sqlite3.Connection, horizon: int | None, cutoff: str | None = None) -> list[dict[str, Any]]:
+    guard = " AND julianday(computed_at) <= julianday(?) AND test_end <= ?" if cutoff else ""
+    cut_params = (cutoff, cutoff[:10]) if cutoff else ()
+    row = fetch_one(conn, "SELECT run_id FROM price_range_calibration WHERE method = ?" + guard
+                    + " ORDER BY computed_at DESC LIMIT 1", (_current_method(), *cut_params))
+    if not row and not cutoff:
+        row = fetch_one(conn, "SELECT run_id FROM price_range_calibration ORDER BY computed_at DESC LIMIT 1")
     if not row:
         return []
     where, params = ("AND horizon_sessions = ?", (horizon,)) if horizon else ("", ())
-    rows = fetch_all(conn, f"SELECT * FROM price_range_calibration WHERE run_id = ? {where} ORDER BY horizon_sessions",
-                     (row["run_id"], *params)) or []
+    rows = fetch_all(conn, f"SELECT * FROM price_range_calibration WHERE run_id = ? {where} {guard} ORDER BY horizon_sessions",
+                     (row["run_id"], *params, *cut_params)) or []
     return [{"horizon_sessions": r["horizon_sessions"], "evidence": "historical_simulation",
              "test_window": [r["test_start"], r["test_end"]], "test_dates": r["test_dates"], "forecasts": r["forecasts"],
              "coverage80": r["coverage80"], "coverage80_ci95": [r["coverage80_ci_low"], r["coverage80_ci_high"]],
@@ -118,9 +126,12 @@ def _historical(conn: sqlite3.Connection, horizon: int | None) -> list[dict[str,
 
 
 def build_forecasts(conn: sqlite3.Connection, *, ticker: str | None = None, horizon: str | int | None = None,
-                    limit: int | None = 25, offset: int | None = 0, **_unused: Any) -> dict[str, Any]:
+                    limit: int | None = 25, offset: int | None = 0, as_of: str | None = None,
+                    **_unused: Any) -> dict[str, Any]:
     limit, offset = bounds(limit, offset)
     h = int(str(horizon).rstrip("ds")) if horizon not in (None, "") else None
+    if as_of is not None:
+        return _research_forecasts(conn, ticker=ticker, horizon=h, cutoff=as_of, limit=limit, offset=offset)
     if not table_present(conn, "price_range_forecasts"):
         return envelope("forecasts", forecasts_contract=CONTRACT, method=METHOD_NOTE, dataset_status="unavailable",
                         latest=page_dict(dataset_status="unavailable", as_of=None, total=None, limit=limit,
@@ -157,6 +168,57 @@ def build_forecasts(conn: sqlite3.Connection, *, ticker: str | None = None, hori
                          offset=offset, rows=[_row(r) for r in rows]),
         calibration={"historical_simulation": _historical(conn, h), "forward": _forward(conn, h)},
         research_lab=_lab(), history=history)
+
+
+def _research_forecasts(conn: sqlite3.Connection, *, ticker: str | None, horizon: int | None,
+                        cutoff: str, limit: int, offset: int) -> dict[str, Any]:
+    """Read stored forecasts known by a timestamp; never recompute or backdate a forecast.
+
+    Current UI reads keep their existing behavior. Research reads exclude later evaluation
+    labels, current packaged findings and backfilled forecasts created after the cutoff.
+    """
+    try:
+        parsed = datetime.fromisoformat(cutoff.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError("timezone required")
+        cutoff = parsed.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except (ValueError, TypeError, AttributeError):
+        return envelope("forecasts", forecasts_contract=CONTRACT, dataset_status="unavailable",
+                        reason="explicit_timezone_cutoff_required", research_context=None)
+    status = "empty" if table_present(conn, "price_range_forecasts") else "unavailable"
+    filters = ["method = ?", "feature_session <= ?", "julianday(created_at) <= julianday(?)"]
+    params: list[Any] = [_current_method(), cutoff[:10], cutoff]
+    if ticker:
+        filters.append("ticker = ?")
+        params.append(ticker.strip().upper())
+    if horizon:
+        filters.append("horizon_sessions = ?")
+        params.append(horizon)
+    clause = " AND ".join(filters)
+    latest = (fetch_one(conn, f"SELECT MAX(feature_session) AS s FROM price_range_forecasts WHERE {clause}",
+                        tuple(params)) or {}).get("s") if status != "unavailable" else None
+    rows, total = [], 0
+    if latest:
+        filters.append("feature_session = ?")
+        params.append(latest)
+        clause = " AND ".join(filters)
+        total = (fetch_one(conn, f"SELECT COUNT(*) AS n FROM price_range_forecasts WHERE {clause}",
+                           tuple(params)) or {}).get("n", 0)
+        rows = fetch_all(conn, f"SELECT * FROM price_range_forecasts WHERE {clause} "
+                         "ORDER BY ticker, horizon_sessions LIMIT ? OFFSET ?", (*params, limit, offset)) or []
+    if rows:
+        status = "available"
+    return envelope("forecasts", forecasts_contract=CONTRACT, method=METHOD_NOTE, dataset_status=status,
+                    research_context={"contract": "alpha-engine-forecast-evidence/v1", "cutoff": cutoff,
+                                      "method": _current_method(), "outcomes_included": False,
+                                      "limitations": ["Ranges do not establish directional skill.",
+                                          "Current packaged findings and experimental direction are excluded.",
+                                          "Only forecasts persisted by the cutoff are available; no historical regeneration.",
+                                          "Calibration is pooled across symbols, not ticker-specific."]},
+                    latest=page_dict(dataset_status=status, as_of=latest, total=total, limit=limit, offset=offset,
+                                     rows=[{**_row(r, research=True), "available_at": r["created_at"]} for r in rows]),
+                    calibration={"historical_simulation": _historical(conn, horizon, cutoff),
+                                 "forward": _forward(conn, horizon, cutoff)}, history=None, research_lab=None)
 
 
 def _lab() -> dict[str, Any] | None:

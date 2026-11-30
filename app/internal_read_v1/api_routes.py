@@ -797,6 +797,23 @@ def api_market_daily_bars(request: Request, ticker: str, start: str, end: str) -
             "sha256": bars_fingerprint(bars), "source": "alpha-engine price_bars (session bars)"}
 
 
+@router.get("/market/research-context")
+def api_market_research_context(request: Request, ticker: str, session: str) -> dict[str, Any]:
+    from datetime import date
+    from app.internal_read_v1.market_research import build_market_research
+    from app.research_publication.live_universe import live_universe
+
+    symbol = ticker.strip().upper()
+    if symbol not in live_universe():
+        raise HTTPException(status_code=404, detail="ticker not in live universe")
+    try:
+        if date.fromisoformat(session).isoformat() != session:
+            raise ValueError("noncanonical session")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="session must be YYYY-MM-DD") from exc
+    return build_market_research(_svc(request).store.conn, ticker=symbol, session=session)
+
+
 @router.get("/market/session-close")
 def api_market_session_close(request: Request, ticker: str, session: str | None = None) -> dict[str, Any]:
     """Daily close of one session (latest by default) for a live-universe ticker.
