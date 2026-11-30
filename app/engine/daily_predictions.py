@@ -36,6 +36,7 @@ from app.core.price_context import build_price_context_for_event_with_resolution
 from app.core.types import MRAOutcome, ScoredEvent, StrategyConfig
 from app.engine.regime_service import build_regime_context, decide_strategy_gate
 from app.engine.strategy_factory import build_strategy_instance
+from app.market_data.bars_store import session_bars
 from app.market_data.config import resolve_universe
 from app.market_data.freshness import StaleDataError, require_fresh
 
@@ -106,18 +107,14 @@ def _ml_models_available(db_path: str, strategies: list[StrategyConfig]) -> tupl
 def _load_bars(conn: sqlite3.Connection, tickers: list[str], latest: str) -> dict[str, pd.DataFrame]:
     out = {}
     for t in tickers:
-        rows = conn.execute(
-            "SELECT timestamp, open, high, low, close, volume FROM price_bars WHERE tenant_id = ? AND ticker = ? "
-            "AND timeframe = '1d' AND substr(timestamp, 1, 10) <= ? AND close > 0 ORDER BY timestamp DESC LIMIT ?",
-            (TENANT, t, latest, LOOKBACK_SESSIONS + 5)).fetchall()
+        rows = session_bars(conn, t, columns="open, high, low, close, volume", through=latest,
+                            last=LOOKBACK_SESSIONS + 5, tenant=TENANT)
         if not rows:
             continue
-        df = pd.DataFrame(rows[::-1], columns=["timestamp", "open", "high", "low", "close", "volume"])
-        df["d"] = df["timestamp"].str[:10]
-        df = df[pd.to_datetime(df["d"]).dt.weekday < 5].drop_duplicates("d", keep="last")
+        df = pd.DataFrame(rows, columns=["d", "open", "high", "low", "close", "volume"])
         df["timestamp"] = pd.to_datetime(df["d"], utc=True)
         df["ticker"] = t
-        out[t] = df.drop(columns=["d"]).reset_index(drop=True)
+        out[t] = df.drop(columns=["d"])[["timestamp", "open", "high", "low", "close", "volume", "ticker"]]
     return out
 
 

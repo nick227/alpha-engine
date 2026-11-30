@@ -377,6 +377,7 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_console_forecasts", "GET", "/api/console/forecasts", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_data_processes", "GET", "/api/research-data/processes", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_data_rows", "GET", "/api/research-data/tables/{table}", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_market_research_context", "GET", "/api/market/research-context", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec(
         "api_market_daily_bars",
         "GET",

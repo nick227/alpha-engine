@@ -1,0 +1,183 @@
+"""Phase 1 dataset: as-of alignment, no leakage from the future, reproducible builds, one registry entry per definition."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from app.research import observations as O
+from app.research import pit_features as F
+
+CS = [f"S{i:02d}" for i in range(45)]
+XA = ["SPY", "QQQ", "TLT", "HYG"]
+SESSIONS = [d.date().isoformat() for d in pd.bdate_range("2024-01-02", periods=230)]
+
+
+# ── synthetic stores ───────────────────────────────────────────────────────────────────────────────────
+
+def _pit(path: Path, *, shock_after: str | None = None, seed: int = 0) -> Path:
+    rng = np.random.default_rng(seed)
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE pit_bars (d TEXT, ticker TEXT, o REAL, h REAL, l REAL, c REAL, v REAL, vw REAL, n INTEGER)")
+    conn.execute("CREATE TABLE pit_tickers (ticker TEXT, type TEXT, active INTEGER, delisted_utc TEXT, name TEXT, "
+                 "primary_exchange TEXT, cik TEXT)")
+    rows = []
+    for t in CS + XA:
+        c = 20 + 5 * rng.random()
+        for d in SESSIONS:
+            c *= 1 + rng.normal(0, 0.02)
+            px, vol = c, 1e6 * (1 + rng.random())
+            if shock_after and d > shock_after:     # rewrite everything after the cut
+                px, vol = c * 3.0, vol * 7
+            rows.append((d, t, px, px * 1.01, px * 0.99, px, vol, px, 100))
+    conn.executemany("INSERT INTO pit_bars VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    conn.executemany("INSERT INTO pit_tickers VALUES (?, 'CS', ?, NULL, '', '', '')",
+                     [(t, int(i % 9 != 0)) for i, t in enumerate(CS)])
+    conn.commit()
+    conn.close()
+    return path
+
+
+def _obs(path: Path, *, future_marker_after: str | None = None) -> Path:
+    conn = O.connect(path)
+    rows = []
+    for k, d in enumerate(SESSIONS):            # a daily series, first published the same day, never revised
+        rows.append(("VIXCLS", "", d, d, 15.0 + k * 0.01, d, "{}"))
+    # a monthly series: period 2024-03-01 first released 2024-04-05 (2.0), revised 2024-05-03 (2.5)
+    rows += [("FEDFUNDS", "", "2024-02-01", "2024-03-04", 1.0, "2024-03-04", "{}"),
+             ("FEDFUNDS", "", "2024-03-01", "2024-04-05", 2.0, "2024-04-05", "{}"),
+             ("FEDFUNDS", "", "2024-03-01", "2024-05-03", 2.5, "2024-05-03", "{}")]
+    if future_marker_after:
+        nxt = pd.Timestamp(future_marker_after) + pd.Timedelta(days=1)
+        later = [d for d in SESSIONS if d > future_marker_after]
+        # revisions of OLD periods published after the cut, and new periods: none may reach earlier sessions
+        rows += [("VIXCLS", "", d, later[0], 9e9, later[0] + "x", "{}") for d in SESSIONS[:50]]
+        rows += [("FEDFUNDS", "", "2024-02-01", nxt.date().isoformat(), 9e9, "late", "{}")]
+    O.upsert(conn, rows)
+    conn.commit()
+    conn.close()
+    return path
+
+
+def _snapshot(path: Path, *, marker_after: str | None = None) -> Path:
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE feature_snapshot (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, as_of_date TEXT, "
+                 "close REAL, return_63d REAL, volatility_20d REAL, price_percentile_252d REAL, dollar_volume REAL, "
+                 "volume_zscore_20d REAL)")
+    for k, d in enumerate(SESSIONS[100:]):
+        for t in CS[:30]:
+            v = 9e9 if marker_after and d > marker_after else float(k)
+            conn.execute("INSERT INTO feature_snapshot (symbol, as_of_date, close, return_63d, volatility_20d, "
+                         "price_percentile_252d, dollar_volume, volume_zscore_20d) VALUES (?, ?, 1, ?, ?, ?, ?, ?)",
+                         (t, d, v, v, v, v, v))
+    conn.commit()
+    conn.close()
+    return path
+
+
+def _build(tmp: Path, name: str, **kw) -> tuple[pd.DataFrame, dict]:
+    tmp.mkdir(parents=True, exist_ok=True)
+    cut = kw.pop("cut", None)
+    m = F.build_dataset(top=30, warehouse=_pit(tmp / "pit.db", shock_after=cut),
+                        observations=_obs(tmp / "obs.db", future_marker_after=cut),
+                        snapshot=_snapshot(tmp / "snap.db", marker_after=cut), out_dir=tmp / "ds", name=name)
+    return F.load_dataset(name, tmp / "ds")[0], m
+
+
+# ── as-of alignment ──────────────────────────────────────────────────────────────────────────────────
+
+def test_vintages_are_used_from_the_next_session_in_their_latest_revision() -> None:
+    rows = pd.DataFrame({"applies_at": ["2024-03-01", "2024-03-01", "2024-04-01"],
+                         "available_at": ["2024-04-05", "2024-05-03", "2024-05-03"], "value": [2.0, 2.5, 3.0]})
+    s = O.asof(rows, ["2024-04-05", "2024-04-08", "2024-05-03", "2024-05-06"])
+    assert np.isnan(s.iloc[0])                       # published that day: not yet usable at its close
+    assert s.iloc[1] == 2.0                          # first release
+    assert s.iloc[2] == 2.0                          # revision and next period published on 05-03: not yet
+    assert s.iloc[3] == 3.0                          # the latest period wins over the revised older one
+    assert O.asof(rows, ["2024-04-05"], strict=False).iloc[0] == 2.0
+
+
+def test_monthly_series_are_not_available_at_their_observation_date(tmp_path: Path) -> None:
+    df, _ = _build(tmp_path, "t")
+    by = df.drop_duplicates("d").set_index("d")["mac_FEDFUNDS"]
+    assert by["2024-04-05"] == 1.0                   # March value released 04-05: usable only on 04-08
+    assert by["2024-04-08"] == 2.0 and by["2024-05-06"] == 2.5
+    assert by.loc[:"2024-03-04"].isna().all()        # February value not yet released
+
+
+def test_production_features_join_on_their_own_session_only(tmp_path: Path) -> None:
+    df, m = _build(tmp_path, "t")
+    rows = df[df.fs_in_universe]
+    k = rows.d.map({d: i - 100 for i, d in enumerate(SESSIONS)})
+    assert (rows.fs_return_63d == k).all()           # the value written for session d appears on d, not d+1
+    assert not df[df.d < SESSIONS[100]].fs_in_universe.any()
+    assert "fs_return_63d" in m["features"] and "fs_return_63d" in m["production_snapshot_columns"]
+
+
+# ── leakage ──────────────────────────────────────────────────────────────────────────────────────────
+
+def test_nothing_after_the_cut_changes_any_feature_on_or_before_it(tmp_path: Path) -> None:
+    cut = SESSIONS[170]
+    base, m = _build(tmp_path / "a", "t")
+    shocked, _ = _build(tmp_path / "b", "t", cut=cut)
+    a = base[base.d <= cut].set_index(F.KEYS).sort_index()
+    b = shocked[shocked.d <= cut].set_index(F.KEYS).sort_index()
+    assert a.index.equals(b.index)                   # same point-in-time universe
+    pd.testing.assert_frame_equal(a[m["features"]], b[m["features"]])
+    # labels look forward by design; they are unchanged only where the whole window ends by the cut
+    pos = {d: i for i, d in enumerate(SESSIONS)}
+    for lab, h in (("y5", 5), ("y21", 21), ("z5", 5), ("z21", 21), ("y21_dm", 21)):
+        early = a.index.get_level_values("d").map(pos) + h <= pos[cut]
+        pd.testing.assert_series_equal(a.loc[early, lab], b.loc[early, lab])
+    assert (a[~(a.index.get_level_values("d").map(pos) + 5 <= pos[cut])]["y5"]
+            != b[~(b.index.get_level_values("d").map(pos) + 5 <= pos[cut])]["y5"]).any()
+
+
+# ── reproducibility ──────────────────────────────────────────────────────────────────────────────────
+
+def test_rebuild_is_identical_and_tampering_is_detected(tmp_path: Path) -> None:
+    _, m1 = _build(tmp_path / "a", "t")
+    _, m2 = _build(tmp_path / "b", "t")               # same inputs rebuilt from scratch elsewhere
+    drop = ("created_at", "code", "inputs")
+    assert {k: v for k, v in m1.items() if k not in drop} == {k: v for k, v in m2.items() if k not in drop}
+    assert [i["sha256"] for i in m1["inputs"]] == [i["sha256"] for i in m2["inputs"]]
+    assert {i["role"] for i in m1["inputs"]} == {"bars", "observations", "production_snapshot"}
+    assert sum(m1["rows_by_year"].values()) == m1["rows"]
+    part = next((tmp_path / "a" / "ds" / "t").glob("year=*/part-0.parquet"))
+    g = pd.read_parquet(part)
+    g.loc[0, "r5"] = 123.0
+    g.to_parquet(part, index=False)
+    with pytest.raises(ValueError, match="content hash"):
+        F.load_dataset("t", tmp_path / "a" / "ds")
+
+
+# ── registry ─────────────────────────────────────────────────────────────────────────────────────────
+
+def _set_members() -> dict[str, set[str]]:
+    from app.discovery.autonomous import FEATURE_KEYS
+    from app.engine.daily_predictions import _CONTEXT_KEYS
+
+    import re
+
+    # factors.yaml defines factors both as mappings and as inline {name: ...} expansion entries
+    ml = set(re.findall(r"name:\s*([A-Za-z0-9_]+)", (O.ROOT / "config" / "factors.yaml").read_text()))
+    return {"pit": set(F.FEATURES), "discovery": set(FEATURE_KEYS), "price_context": set(_CONTEXT_KEYS),
+            "ml_factors": ml, "price_range": {"sigma_v2"}}
+
+
+def test_registry_lists_each_series_once_and_every_definition_exists() -> None:
+    reg = O.registry()
+    ids = [e["id"] for grp in ("fred", "cross_asset") for e in reg["series"][grp]["entries"]]
+    assert len(ids) == len(set(ids)) and set(O.fred_ids(reg)) >= {"FEDFUNDS", "M2SL", "ICSA", "VIXCLS"}
+    members = _set_members()
+    names = [m["name"] for q in reg["quantities"].values() for m in q]
+    assert len(names) == len(set(names))            # one entry per distinct definition
+    for n in names:
+        fam, feat = n.split(".", 1)
+        assert feat in members[fam], n
+    for q, defs in reg["quantities"].items():         # a quantity group exists only where definitions differ
+        assert len({d["definition"] for d in defs}) == len(defs), q

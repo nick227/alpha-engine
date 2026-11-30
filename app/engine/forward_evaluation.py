@@ -6,9 +6,14 @@
    one-day move beyond ±40% are quarantined as suspected split/data errors, never scored.
 2. ``strategy_forward_performance``: per strategy and horizon, n, hit rate with a Wilson 95%
    interval, the naive "always up" hit rate over the same windows, mean signed and excess return.
-   Discovery strategies (``autonomous_discovery/v1`` candidates, long-only) are scored the same
-   way against SPY. A strategy has *validated edge* only with n ≥ MIN_SAMPLE, Wilson lower bound
-   above its baseline, and positive mean excess return.
+   Discovery strategies (``autonomous_discovery/v1`` candidates; volatility_breakout bear picks are
+   shorts) are scored against the eligible universe they were picked from (see _discovery_samples);
+   every row records its ``benchmark`` and scoring ``method``, and rows no longer recomputed are removed.
+   A strategy has *validated edge* only with n ≥ MIN_SAMPLE rows from at least MIN_PERIODS independent
+   periods (entry dates one horizon apart: overlapping windows are one episode) spanning at least
+   MIN_SPAN_SESSIONS sessions (so 1-session strategies cannot pass on three weeks), a Wilson lower bound
+   above its baseline, an edge whose bootstrap over non-overlapping horizon blocks stays positive, and
+   positive mean excess return.
 3. Consensus and rankings for the latest feature session use validated strategies only, weighted
    by their evidence margin. With no validated strategy nothing is written — downstream
    recommendations keep failing closed instead of being driven by untested strategies.
@@ -26,18 +31,25 @@ import math
 import os
 import sqlite3
 import uuid
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.engine.daily_predictions import SOURCE as PREDICTION_SOURCE
+from app.engine.daily_predictions import HORIZON_SESSIONS, SOURCE as PREDICTION_SOURCE
+from app.market_data.bars_store import session_bars
 from app.discovery.autonomous import SOURCE as DISCOVERY_SOURCE
 
 SOURCE = "forward_eval/v1"
+METHOD = "forward_eval/v1.2"          # scoring semantics recorded on every performance row
+MIN_UNIVERSE = 30
+MIN_UNIVERSE_COVERAGE = 0.5
 CONSENSUS_SOURCE = "daily_consensus/v1"
 TENANT = "default"
 BENCHMARK = "SPY"
 MIN_SAMPLE = 30
+MIN_PERIODS = 15          # independent (non-overlapping) entry periods required, as in the research audit
+MIN_SPAN_SESSIONS = 60    # first to last entry: short horizons (1d needs only 15 sessions for 15 periods)
+                          # must still span more than a few weeks of one market regime
 MAX_DAILY_MOVE = 0.40
 Z95 = 1.959964
 
@@ -52,9 +64,9 @@ CREATE TABLE IF NOT EXISTS strategy_forward_performance (
     hit_rate REAL,
     hit_rate_ci_low REAL,
     hit_rate_ci_high REAL,
-    baseline_hit_rate REAL,               -- naive 'always up' over the same windows
+    baseline_hit_rate REAL,               -- predictions: 'always up'; discovery: universe share (see benchmark)
     mean_signed_return REAL,
-    mean_excess_return REAL,              -- vs SPY over the same windows, direction-signed
+    mean_excess_return REAL,              -- direction-signed; predictions vs SPY, discovery vs its universe mean
     validated_edge INTEGER NOT NULL,
     reason TEXT NOT NULL,
     first_session TEXT,                   -- earliest feature session (predictions) / entry date (discovery)
@@ -82,16 +94,11 @@ class _Closes:
         self.conn = conn
         self._c: dict[str, list[tuple[str, float]]] = {}
         self._by_date: dict[str, dict[str, float]] = {}
+        self._idx: dict[str, dict[str, int]] = {}
 
     def get(self, ticker: str) -> list[tuple[str, float]]:
         if ticker not in self._c:
-            out: list[tuple[str, float]] = []
-            for d, c in self.conn.execute(
-                    "SELECT substr(timestamp, 1, 10), close FROM price_bars WHERE tenant_id = ? AND ticker = ? "
-                    "AND timeframe = '1d' AND close > 0 ORDER BY timestamp", (TENANT, ticker)):
-                if date.fromisoformat(d).weekday() < 5 and (not out or out[-1][0] != d):
-                    out.append((d, float(c)))
-            self._c[ticker] = out
+            self._c[ticker] = [(d, float(c)) for d, c in session_bars(self.conn, ticker, tenant=TENANT)]
         return self._c[ticker]
 
     def window(self, ticker: str, after: str, sessions: int, *, inclusive: bool = False) -> list[tuple[str, float]] | None:
@@ -102,6 +109,16 @@ class _Closes:
             return None
         return closes[idx: idx + sessions + 1]
 
+    def path(self, ticker: str, start: str, end: str) -> list[float] | None:
+        """Closes for every stored session from `start` through `end` (both must be sessions), else None."""
+        closes = self.get(ticker)
+        if ticker not in self._idx:
+            self._idx[ticker] = {d: i for i, (d, _) in enumerate(closes)}
+        i, j = self._idx[ticker].get(start), self._idx[ticker].get(end)
+        if i is None or j is None or j < i:
+            return None
+        return [c for _, c in closes[i:j + 1]]
+
     def between(self, ticker: str, start: str, end: str) -> tuple[float, float] | None:
         if ticker not in self._by_date:
             self._by_date[ticker] = dict(self.get(ticker))
@@ -109,6 +126,38 @@ class _Closes:
         if start in closes and end in closes:
             return closes[start], closes[end]
         return None
+
+
+class _WindowCloses:
+    """Session closes for many tickers over one bounded date range, held as compact arrays.
+
+    Discovery scoring compares each candidate with its whole eligible universe (~2,000 stocks per session).
+    Loading those stocks' full histories as Python tuples (as _Closes does for the ~150 prediction tickers)
+    would cost hundreds of MB on Railway; here each ticker keeps only [since, through] as two numpy arrays
+    (8 bytes per session for dates, 8 for closes)."""
+
+    def __init__(self, conn: sqlite3.Connection, tickers: set[str], *, since: str, through: str) -> None:
+        import numpy as np
+
+        self._np = np
+        self._d: dict[str, Any] = {}
+        self._c: dict[str, Any] = {}
+        for t in sorted(tickers):
+            rows = session_bars(conn, t, since=since, through=through, tenant=TENANT)
+            if rows:
+                self._d[t] = np.array([r[0] for r in rows], dtype="datetime64[D]")
+                self._c[t] = np.array([float(r[1]) for r in rows], dtype=float)
+
+    def path(self, ticker: str, start: str, end: str) -> list[float] | None:
+        """Closes for every stored session from `start` through `end` (both must be sessions), else None."""
+        d = self._d.get(ticker)
+        if d is None:
+            return None
+        np = self._np
+        i, j = np.searchsorted(d, np.datetime64(start)), np.searchsorted(d, np.datetime64(end))
+        if i >= len(d) or j >= len(d) or d[i] != np.datetime64(start) or d[j] != np.datetime64(end) or j < i:
+            return None
+        return self._c[ticker][i:j + 1].tolist()
 
 
 def _window_stats(win: list[tuple[str, float]], sign: int) -> dict[str, Any]:
@@ -161,21 +210,62 @@ def evaluate_predictions(conn: sqlite3.Connection, closes: _Closes, *, now: str)
 
 
 CLUSTER_REPS = 1000
-EXTRA_COLUMNS = (("edge_cluster_ci_low", "REAL"), ("clusters", "INTEGER"))
+EXTRA_COLUMNS = (("edge_cluster_ci_low", "REAL"), ("clusters", "INTEGER"), ("benchmark", "TEXT"), ("method", "TEXT"),
+                 ("independent_periods", "INTEGER"))
+BENCHMARKS = {"prediction": "SPY (excess); baseline always-up on the target",
+              "discovery": "equal-weight mean of the eligible universe excluding the candidate; baseline share of that universe strictly beating (bear: strictly trailing) its mean"}
 
 
-def cluster_edge_low(samples: list[dict[str, Any]], *, reps: int = CLUSTER_REPS, seed: int = 0) -> tuple[float | None, int]:
-    """2.5th percentile of (hit rate - always-up rate) from a bootstrap over forecast dates (clusters):
-    outcomes from one date move together, so rows are not independent evidence."""
+def horizon_sessions(family: str, horizon: str) -> int:
+    """Sessions an outcome window spans: prediction labels map through daily_predictions.HORIZON_SESSIONS
+    ('7d' = 5 sessions); discovery labels are '<n>s'."""
+    if family == "prediction" and horizon in HORIZON_SESSIONS:
+        return HORIZON_SESSIONS[horizon]
+    digits = "".join(ch for ch in str(horizon) if ch.isdigit())
+    return max(int(digits or 1), 1)
+
+
+def _session_index(day: str, calendar: list[str] | None) -> int:
+    """Position of `day` on the session calendar (benchmark sessions); without one, business days."""
+    import bisect
+
     import numpy as np
 
-    by: dict[str, list[tuple[int, int]]] = {}
+    if calendar:
+        return bisect.bisect_left(calendar, str(day)[:10])
+    return int(np.busday_count("2000-01-03", str(day)[:10]))
+
+
+def entry_span(samples: list[dict[str, Any]], calendar: list[str] | None = None) -> int:
+    """Sessions from the earliest to the latest entry date."""
+    idx = [_session_index(s["entry"], calendar) for s in samples]
+    return (max(idx) - min(idx)) if idx else 0
+
+
+def independent_periods(samples: list[dict[str, Any]], h: int, calendar: list[str] | None = None) -> int:
+    """Entry dates at least one horizon apart (greedy, earliest first): windows that start fewer than `h`
+    sessions apart overlap, so they are one market period, however many rows and dates they hold."""
+    count, last = 0, None
+    for i in sorted({_session_index(s["entry"], calendar) for s in samples}):
+        if last is None or i - last >= h:
+            count, last = count + 1, i
+    return count
+
+
+def cluster_edge_low(samples: list[dict[str, Any]], *, h: int = 1, calendar: list[str] | None = None,
+                     reps: int = CLUSTER_REPS, seed: int = 0) -> tuple[float | None, int]:
+    """2.5th percentile of (hit rate - baseline rate) from a bootstrap over non-overlapping blocks of `h`
+    sessions: outcomes from one date move together, and windows starting within one horizon of each other
+    share most of their returns, so neither rows nor single dates are independent evidence."""
+    import numpy as np
+
+    by: dict[int, list[tuple[int, float]]] = {}
     for s in samples:
-        by.setdefault(str(s["entry"]), []).append((int(s["signed"] > 0), int(s["ret"] > 0)))
+        by.setdefault(_session_index(s["entry"], calendar) // max(h, 1), []).append((int(_hit(s)), _base(s)))
     keys = list(by)
     if len(keys) < 2:
         return None, len(keys)
-    hits = np.array([sum(h for h, _ in by[k]) for k in keys], dtype=float)
+    hits = np.array([sum(x for x, _ in by[k]) for k in keys], dtype=float)
     ups = np.array([sum(u for _, u in by[k]) for k in keys], dtype=float)
     ns = np.array([len(by[k]) for k in keys], dtype=float)
     rng = np.random.default_rng(seed)
@@ -186,21 +276,41 @@ def cluster_edge_low(samples: list[dict[str, Any]], *, reps: int = CLUSTER_REPS,
     return float(np.percentile(edges, 2.5)), len(keys)
 
 
-def _perf_row(strategy_id: str, horizon: str, family: str, samples: list[dict[str, Any]], now: str) -> tuple:
+def _base(s: dict[str, Any]) -> float:
+    """A sample's baseline hit probability: an explicit `base` (discovery: the share of that day's eligible
+    universe that beat the universe mean over the same window), else the naive 'always up' (ret > 0)."""
+    return float(s["base"]) if s.get("base") is not None else float(s["ret"] > 0)
+
+
+def _hit(s: dict[str, Any]) -> bool:
+    """A sample is a hit when its `edge` (discovery: direction-signed return relative to the universe mean)
+    or, without one, its direction-signed return is strictly positive; ties are misses."""
+    return (s["edge"] if s.get("edge") is not None else s["signed"]) > 0
+
+
+def _perf_row(strategy_id: str, horizon: str, family: str, samples: list[dict[str, Any]], now: str,
+              calendar: list[str] | None = None) -> tuple:
     n = len(samples)
-    hits = sum(s["signed"] > 0 for s in samples)
+    hits = sum(_hit(s) for s in samples)
     lo, hi = wilson(hits, n)
-    base = (sum(s["ret"] > 0 for s in samples) / n) if n else None
+    base = (sum(_base(s) for s in samples) / n) if n else None
     mean_signed = (sum(s["signed"] for s in samples) / n) if n else None
     ex = [s["excess"] for s in samples if s["excess"] is not None]
     mean_excess = (sum(ex) / len(ex)) if ex else None
-    edge_low, clusters = cluster_edge_low(samples)
+    h = horizon_sessions(family, horizon)
+    periods = independent_periods(samples, h, calendar)
+    edge_low, clusters = cluster_edge_low(samples, h=h, calendar=calendar)
     if n < MIN_SAMPLE:
         ok, reason = False, f"insufficient_sample ({n} < {MIN_SAMPLE})"
+    elif periods < MIN_PERIODS:
+        # rows from overlapping windows are one episode: a month of daily 20-session entries is ~1-2 periods
+        ok, reason = False, f"insufficient_independent_periods ({periods} < {MIN_PERIODS})"
+    elif (span := entry_span(samples, calendar)) < MIN_SPAN_SESSIONS:
+        ok, reason = False, f"insufficient_span ({span} < {MIN_SPAN_SESSIONS} sessions)"
     elif lo is None or base is None or lo <= base:
         ok, reason = False, "hit_rate_not_above_baseline"
     elif edge_low is None or edge_low <= 0:
-        # stricter than the row-level Wilson test: the edge must survive resampling whole forecast dates
+        # stricter than the row-level Wilson test: the edge must survive resampling whole horizon blocks
         ok, reason = False, "edge_not_robust_to_date_clustering"
     elif mean_excess is None or mean_excess <= 0:
         ok, reason = False, "no_excess_return"
@@ -208,10 +318,90 @@ def _perf_row(strategy_id: str, horizon: str, family: str, samples: list[dict[st
         ok, reason = True, "validated"
     return (TENANT, strategy_id, horizon, family, n, hits, (hits / n) if n else None, lo, hi, base, mean_signed,
             mean_excess, int(ok), reason, min((s["entry"] for s in samples), default=None),
-            max((s["exit"] for s in samples), default=None), now, edge_low, clusters)
+            max((s["exit"] for s in samples), default=None), now, edge_low, clusters, BENCHMARKS[family], METHOD,
+            periods)
 
 
-def compute_performance(conn: sqlite3.Connection, closes: _Closes, *, now: str) -> list[dict[str, Any]]:
+def _clean_return(path: list[float] | None) -> float | None:
+    """Window return, or None when the window is missing or has a one-day move beyond MAX_DAILY_MOVE
+    (suspected split/data break: the same quarantine prediction outcomes use)."""
+    if not path or len(path) < 2 or path[0] <= 0:
+        return None
+    if any(abs(b / a - 1.0) > MAX_DAILY_MOVE for a, b in zip(path, path[1:])):
+        return None
+    return path[-1] / path[0] - 1.0
+
+
+def _discovery_samples(conn: sqlite3.Connection, closes: _Closes, groups: dict, stats: dict[str, int]) -> None:
+    """Discovery candidates (forward_eval/v1.1). A candidate's edge is its direction-signed return minus the
+    equal-weight mean of the universe it was picked from (the feature_snapshot rows autonomous discovery
+    writes for its feature session), the candidate itself excluded, over the same entry/exit sessions
+    (volatility_breakout 'bear' = short). The baseline is the share of that universe strictly beating
+    (bear: strictly trailing) the mean, so ties are misses on both sides. Comparison names and the candidate
+    must have both sessions and no one-day move beyond MAX_DAILY_MOVE; a window is scored only with at least
+    MIN_UNIVERSE clean names covering MIN_UNIVERSE_COVERAGE of the snapshot universe. v1 compared ret > 0
+    with "always up" (ret > 0): identical for long-only candidates, so no discovery strategy could validate."""
+    rows = conn.execute(
+        "SELECT o.strategy_type, o.horizon_days, o.symbol, o.entry_date, o.exit_date, "
+        "json_extract(c.metadata_json, '$.feature_session'), json_extract(c.metadata_json, '$.trend_direction') "
+        "FROM discovery_candidate_outcomes o JOIN discovery_candidates c ON c.tenant_id = o.tenant_id "
+        "AND c.as_of_date = o.as_of_date AND c.symbol = o.symbol AND c.strategy_type = o.strategy_type "
+        "WHERE o.tenant_id = ? AND o.exit_close IS NOT NULL AND json_extract(c.metadata_json, '$.source') = ? "
+        "ORDER BY o.as_of_date, o.symbol, o.strategy_type, o.horizon_days",
+        (TENANT, DISCOVERY_SOURCE)).fetchall()
+    if not rows:
+        return
+    sessions = sorted({str(r[5]) for r in rows if r[5]})
+    members: dict[str, list[str]] = {}
+    for i in range(0, len(sessions), 500):
+        chunk = sessions[i:i + 500]
+        for fs, sym in conn.execute("SELECT DISTINCT as_of_date, symbol FROM feature_snapshot WHERE as_of_date IN "
+                                    f"({','.join('?' * len(chunk))})", chunk):
+            members.setdefault(str(fs), []).append(str(sym))
+    store = _WindowCloses(conn, {str(r[2]) for r in rows} | {s_ for v in members.values() for s_ in v},
+                          since=min(str(r[3]) for r in rows), through=max(str(r[4]) for r in rows))
+    cache: dict[tuple[str, str, str], tuple[dict[str, float], int]] = {}
+
+    def universe(fs: str, entry: str, exit_: str) -> tuple[dict[str, float], int]:
+        key = (fs, entry, exit_)
+        if key not in cache:
+            syms = members.get(fs, [])
+            rets = {}
+            for sym in syms:
+                r = _clean_return(store.path(sym, entry, exit_))
+                if r is not None:
+                    rets[sym] = r
+            cache[key] = (rets, len(syms))
+        return cache[key]
+
+    def skip(reason: str) -> None:
+        stats[reason] = stats.get(reason, 0) + 1
+
+    for stype, h, sym, entry_date, exit_date, fs, trend in rows:
+        ret = _clean_return(store.path(str(sym), str(entry_date), str(exit_date)))
+        if ret is None:
+            skip("candidate_window_missing_or_quarantined")
+            continue
+        if not fs:
+            skip("no_feature_session")
+            continue
+        rets, listed = universe(str(fs), str(entry_date), str(exit_date))
+        others = [r for s_, r in rets.items() if s_ != sym]
+        if len(others) < MIN_UNIVERSE or len(others) < MIN_UNIVERSE_COVERAGE * max(listed - 1, 1):
+            skip("comparison_universe_insufficient")
+            continue
+        mean = sum(others) / len(others)
+        sign = -1 if trend == "bear" else 1
+        base = (sum(r > mean for r in others) if sign > 0 else sum(r < mean for r in others)) / len(others)
+        rel = sign * (ret - mean)
+        groups.setdefault((f"discovery:{stype}", f"{h}s", "discovery"), []).append(
+            {"signed": sign * ret, "edge": rel, "ret": rel, "excess": rel, "base": base,
+             "entry": entry_date, "exit": exit_date})
+        stats["scored"] = stats.get("scored", 0) + 1
+
+
+def compute_performance(conn: sqlite3.Connection, closes: _Closes, *, now: str,
+                        stats: dict[str, int] | None = None) -> list[dict[str, Any]]:
     conn.execute(PERF_DDL)
     have = {r[1] for r in conn.execute("PRAGMA table_info(strategy_forward_performance)")}
     for col, kind in EXTRA_COLUMNS:
@@ -229,21 +419,21 @@ def compute_performance(conn: sqlite3.Connection, closes: _Closes, *, now: str) 
             ret = excess if direction == "up" else -excess
         groups.setdefault((sid, horizon, "prediction"), []).append(
             {"signed": signed, "ret": ret, "excess": excess, "entry": entry_date, "exit": exit_date})
-    for stype, h, entry_date, exit_date, ret in conn.execute(
-            "SELECT o.strategy_type, o.horizon_days, o.entry_date, o.exit_date, o.return_pct "
-            "FROM discovery_candidate_outcomes o JOIN discovery_candidates c ON c.tenant_id = o.tenant_id "
-            "AND c.as_of_date = o.as_of_date AND c.symbol = o.symbol AND c.strategy_type = o.strategy_type "
-            "WHERE o.tenant_id = ? AND o.exit_close IS NOT NULL AND json_extract(c.metadata_json, '$.source') = ?",
-            (TENANT, DISCOVERY_SOURCE)):
-        bench = closes.between(BENCHMARK, entry_date, exit_date)
-        excess = (ret - (bench[1] / bench[0] - 1.0)) if bench else None
-        groups.setdefault((f"discovery:{stype}", f"{h}s", "discovery"), []).append(
-            {"signed": ret, "ret": ret, "excess": excess, "entry": entry_date, "exit": exit_date})
-    rows = [_perf_row(sid, h, fam, samples, now) for (sid, h, fam), samples in sorted(groups.items())]
+    _discovery_samples(conn, closes, groups, stats if stats is not None else {})
+    calendar = [d for d, _ in closes.get(BENCHMARK)]
+    rows = [_perf_row(sid, h, fam, samples, now, calendar) for (sid, h, fam), samples in sorted(groups.items())]
     cols = [r[1] for r in conn.execute("PRAGMA table_info(strategy_forward_performance)")]
     names = cols[:17] + [c for c, _ in EXTRA_COLUMNS]
     conn.executemany(f"INSERT OR REPLACE INTO strategy_forward_performance ({', '.join(names)}) "
                      f"VALUES ({','.join('?' * len(names))})", rows)
+    # rows for strategy/horizon groups that no longer have scorable samples (or were computed under older
+    # semantics and are not recomputed) would otherwise keep serving stale numbers
+    current = {(r[1], r[2]) for r in rows}
+    for sid, hz in conn.execute("SELECT strategy_id, horizon FROM strategy_forward_performance WHERE tenant_id = ?",
+                                (TENANT,)).fetchall():
+        if (sid, hz) not in current:
+            conn.execute("DELETE FROM strategy_forward_performance WHERE tenant_id = ? AND strategy_id = ? "
+                         "AND horizon = ?", (TENANT, sid, hz))
     return [dict(zip(names, r)) for r in rows]
 
 
@@ -328,13 +518,12 @@ def run(db_path: str, *, trigger: str = "manual") -> dict[str, Any]:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 rec["outcomes"] = evaluate_predictions(conn, closes, now=now)
-                perf = compute_performance(conn, closes, now=now)
+                disc_stats: dict[str, int] = {}
+                perf = compute_performance(conn, closes, now=now, stats=disc_stats)
+                rec["discovery_scoring"] = disc_stats
                 rec["performance"] = {f"{p['strategy_id']}|{p['horizon']}": {"n": p["n"], "reason": p["reason"]}
                                       for p in perf}
                 rec["consensus"] = build_consensus(conn, perf, now=now, run_id=run_id)
-                from app.forecast.price_range import evaluate_matured
-
-                rec["price_ranges"] = evaluate_matured(conn, now=now)
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")

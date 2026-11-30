@@ -32,6 +32,7 @@ import numpy as np
 from app.discovery.feature_snapshot import build_feature_snapshot
 from app.discovery.strategies.registry import STRATEGIES, score_candidates
 from app.discovery.types import FeatureRow
+from app.market_data.bars_store import session_bars
 from app.market_data.config import resolve_universe
 from app.market_data.freshness import StaleDataError, require_fresh
 
@@ -118,12 +119,10 @@ def build_features(db_path: str, conn: sqlite3.Connection, *, symbols: list[str]
 def fear_regime(conn: sqlite3.Connection, session: str) -> dict[str, Any]:
     vals = {}
     for t in ("^VIX", "^VIX3M"):
-        r = conn.execute("SELECT close FROM price_bars WHERE tenant_id = ? AND ticker = ? AND timeframe = '1d' "
-                         "AND substr(timestamp, 1, 10) = ? ORDER BY timestamp DESC LIMIT 1",
-                         (TENANT, t, session)).fetchone()
-        if r is None:
+        r = session_bars(conn, t, since=session, through=session, tenant=TENANT)
+        if not r:
             raise StaleDataError(f"{t} has no bar for {session}", {})
-        vals[t] = float(r[0])
+        vals[t] = float(r[0][1])
     return {"fear_regime": vals["^VIX"] > vals["^VIX3M"], "vix": vals["^VIX"], "vix3m": vals["^VIX3M"]}
 
 
@@ -188,13 +187,7 @@ def _persist(conn: sqlite3.Connection, *, as_of: str, latest_session: str, run_i
 
 
 def _session_closes(conn: sqlite3.Connection, symbol: str, start: str) -> list[tuple[str, float]]:
-    rows = conn.execute("SELECT substr(timestamp, 1, 10) AS d, close FROM price_bars WHERE tenant_id = ? AND ticker = ? "
-                        "AND timeframe = '1d' AND timestamp >= ? AND close > 0 ORDER BY timestamp", (TENANT, symbol, start))
-    out: list[tuple[str, float]] = []
-    for d, c in rows:
-        if date.fromisoformat(d).weekday() < 5 and (not out or out[-1][0] != d):
-            out.append((d, float(c)))
-    return out
+    return [(d, float(c)) for d, c in session_bars(conn, symbol, since=start, tenant=TENANT)]
 
 
 def update_outcomes(conn: sqlite3.Connection, *, today: date, horizons: tuple[int, ...] = HORIZONS) -> dict[str, int]:
