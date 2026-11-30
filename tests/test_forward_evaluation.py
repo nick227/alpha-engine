@@ -128,7 +128,8 @@ def _alternating(n: int, miss_every: int) -> list[float]:
     return out
 
 
-def test_validated_edge_requires_sample_baseline_and_excess(tmp_path: Path) -> None:
+def test_validated_edge_requires_sample_baseline_and_excess(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(E, "MIN_SPAN_SESSIONS", 0)   # 50 sessions of history: this test is about the baseline rule
     conn = _db(tmp_path, {"T_good": _alternating(60, 10), "T_small": _alternating(60, 10),
                           "T_short": _alternating(60, 10), "SPY": [100.0] * 60})
     _history(conn, strategy="good", n=50, hit_every=10)                 # 'up' on a mostly-rising name
@@ -378,3 +379,14 @@ def test_gate_reads_the_benchmark_calendar_and_records_periods(tmp_path: Path) -
     conn = _discovery_case(tmp_path, cand_ret=0.05)
     (p,) = E.compute_performance(conn, E._Closes(conn), now="n")
     assert p["independent_periods"] == 1 and p["method"] == "forward_eval/v1.2"
+
+
+def test_one_day_strategies_need_a_sixty_session_span() -> None:
+    import pandas as pd
+
+    cal = [d.date().isoformat() for d in pd.bdate_range("2026-12-01", periods=120)]
+    three_weeks = _daily_entries(cal[:20], 10)        # 20 independent 1-session periods in 19 sessions
+    row = E._perf_row("technical-rsi-v1-1d", "1d", "prediction", three_weeks, "now", cal)
+    assert row[21] == 20 and row[13] == "insufficient_span (19 < 60 sessions)" and row[12] == 0
+    spread = _daily_entries(cal[:61:3], 10)            # 21 periods over 60 sessions
+    assert E._perf_row("technical-rsi-v1-1d", "1d", "prediction", spread, "now", cal)[13] == "validated"

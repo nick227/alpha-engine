@@ -10,7 +10,8 @@
    shorts) are scored against the eligible universe they were picked from (see _discovery_samples);
    every row records its ``benchmark`` and scoring ``method``, and rows no longer recomputed are removed.
    A strategy has *validated edge* only with n ≥ MIN_SAMPLE rows from at least MIN_PERIODS independent
-   periods (entry dates one horizon apart: overlapping windows are one episode), a Wilson lower bound
+   periods (entry dates one horizon apart: overlapping windows are one episode) spanning at least
+   MIN_SPAN_SESSIONS sessions (so 1-session strategies cannot pass on three weeks), a Wilson lower bound
    above its baseline, an edge whose bootstrap over non-overlapping horizon blocks stays positive, and
    positive mean excess return.
 3. Consensus and rankings for the latest feature session use validated strategies only, weighted
@@ -47,6 +48,8 @@ TENANT = "default"
 BENCHMARK = "SPY"
 MIN_SAMPLE = 30
 MIN_PERIODS = 15          # independent (non-overlapping) entry periods required, as in the research audit
+MIN_SPAN_SESSIONS = 60    # first to last entry: short horizons (1d needs only 15 sessions for 15 periods)
+                          # must still span more than a few weeks of one market regime
 MAX_DAILY_MOVE = 0.40
 Z95 = 1.959964
 
@@ -233,6 +236,12 @@ def _session_index(day: str, calendar: list[str] | None) -> int:
     return int(np.busday_count("2000-01-03", str(day)[:10]))
 
 
+def entry_span(samples: list[dict[str, Any]], calendar: list[str] | None = None) -> int:
+    """Sessions from the earliest to the latest entry date."""
+    idx = [_session_index(s["entry"], calendar) for s in samples]
+    return (max(idx) - min(idx)) if idx else 0
+
+
 def independent_periods(samples: list[dict[str, Any]], h: int, calendar: list[str] | None = None) -> int:
     """Entry dates at least one horizon apart (greedy, earliest first): windows that start fewer than `h`
     sessions apart overlap, so they are one market period, however many rows and dates they hold."""
@@ -296,6 +305,8 @@ def _perf_row(strategy_id: str, horizon: str, family: str, samples: list[dict[st
     elif periods < MIN_PERIODS:
         # rows from overlapping windows are one episode: a month of daily 20-session entries is ~1-2 periods
         ok, reason = False, f"insufficient_independent_periods ({periods} < {MIN_PERIODS})"
+    elif (span := entry_span(samples, calendar)) < MIN_SPAN_SESSIONS:
+        ok, reason = False, f"insufficient_span ({span} < {MIN_SPAN_SESSIONS} sessions)"
     elif lo is None or base is None or lo <= base:
         ok, reason = False, "hit_rate_not_above_baseline"
     elif edge_low is None or edge_low <= 0:
