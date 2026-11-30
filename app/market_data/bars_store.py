@@ -55,3 +55,62 @@ def last_bar_dates(conn: sqlite3.Connection, tickers: list[str]) -> dict[str, st
         ):
             out[str(t)] = str(ts)[:10]
     return out
+
+
+# ── One session reader for every production consumer ────────────────────────────────────────────────────
+# Legacy rows store the same session under several timestamp formats, and the formats often disagree on the
+# close (different adjustment basis: up to 9x on split dates in production). Readers used to pick different
+# rows (first by sort = the bare-date legacy row, last by sort = an intraday-stamped row, or the canonical
+# row). The rule below is the one upsert_daily_bars already writes by: the canonical midnight-UTC row wins;
+# otherwise the bare-date row; otherwise the latest of any other stamp. Weekend-dated rows are not sessions.
+CANONICAL_SUFFIX = "T00:00:00+00:00"
+
+
+def session_rank(ts: str) -> int:
+    """0 = canonical, 1 = bare date, 2 = any other stamp (lower wins)."""
+    s = str(ts)
+    if s.endswith(CANONICAL_SUFFIX) and len(s) == 25:
+        return 0
+    if len(s) == 10:
+        return 1
+    return 2
+
+
+def pick_sessions(rows, *, ts_index: int = 0) -> list[tuple]:
+    """Rows (any order) -> one row per weekday session, ascending by date, chosen by session_rank;
+    among equal ranks the latest timestamp wins. Rows keep their shape; element ts_index is the timestamp."""
+    from datetime import date as _date
+
+    best: dict[str, tuple[tuple[int, str], tuple]] = {}
+    for r in rows:
+        ts = str(r[ts_index])
+        d = ts[:10]
+        key = (-session_rank(ts), ts)          # higher is better: rank first, then latest stamp
+        cur = best.get(d)
+        if cur is None or key > cur[0]:
+            best[d] = (key, tuple(r))
+    return [best[d][1] for d in sorted(best) if _date.fromisoformat(d).weekday() < 5]
+
+
+def session_bars(conn: sqlite3.Connection, ticker: str, *, columns: str = "close", since: str | None = None,
+                 through: str | None = None, last: int | None = None, tenant: str = TENANT) -> list[tuple]:
+    """[(session_date, *columns)] for one ticker's daily bars, one row per weekday session (pick_sessions),
+    ascending. `since`/`through` bound the session date (inclusive); `last` keeps the latest N sessions.
+    Bars with a non-positive close are not sessions."""
+    where = ["tenant_id = ?", "ticker = ?", "timeframe = '1d'", "close > 0"]
+    args: list = [tenant, ticker]
+    if since:
+        where.append("timestamp >= ?")
+        args.append(since[:10])
+    if through:
+        where.append("substr(timestamp, 1, 10) <= ?")
+        args.append(through[:10])
+    sql = f"SELECT timestamp, {columns} FROM price_bars WHERE {' AND '.join(where)} ORDER BY timestamp DESC"
+    if last is not None:
+        # duplicates of a session are adjacent in timestamp order; 3x + slack always covers `last` sessions
+        sql += " LIMIT ?"
+        args.append(int(last) * 3 + 20)
+    rows = pick_sessions(conn.execute(sql, args).fetchall())
+    if last is not None:
+        rows = rows[-int(last):]
+    return [(str(r[0])[:10], *r[1:]) for r in rows]
