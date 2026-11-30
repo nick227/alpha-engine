@@ -33,6 +33,8 @@ from typing import Any
 
 import numpy as np
 
+from app.market_data.bars_store import session_bars
+
 METHOD = "price_range/v2"
 LONG_VOL_WINDOW = 252
 LONG_VOL_MIN_OBS = 120
@@ -123,20 +125,9 @@ def load_closes(conn: sqlite3.Connection, tickers: list[str], through: str,
     session; the canonical-timestamp row wins over legacy duplicates of the same date."""
     by: dict[str, dict[str, float]] = {}
     for t in tickers:
-        rows = conn.execute(
-            "SELECT timestamp, close FROM price_bars WHERE tenant_id = ? AND ticker = ? AND timeframe = '1d' "
-            "AND substr(timestamp, 1, 10) <= ? AND close > 0 ORDER BY timestamp DESC LIMIT ?",
-            (TENANT, t, through, sessions * 2 + 20)).fetchall()
-        series: dict[str, tuple[bool, float]] = {}
-        for ts, c in rows:
-            d = str(ts)[:10]
-            if date.fromisoformat(d).weekday() >= 5:
-                continue
-            canonical = str(ts).endswith("T00:00:00+00:00")
-            if d not in series or (canonical and not series[d][0]):
-                series[d] = (canonical, float(c))
+        series = session_bars(conn, t, through=through, last=sessions, tenant=TENANT)
         if series:
-            by[t] = {d: v for d, (_, v) in series.items()}
+            by[t] = {d: float(c) for d, c in series}
     dates = sorted({d for s in by.values() for d in s})[-sessions:]
     kept = sorted(by)
     m = np.full((len(dates), len(kept)), np.nan)

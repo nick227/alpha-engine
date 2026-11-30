@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from app.engine.daily_predictions import SOURCE as PREDICTION_SOURCE
+from app.market_data.bars_store import session_bars
 from app.discovery.autonomous import SOURCE as DISCOVERY_SOURCE
 
 SOURCE = "forward_eval/v1"
@@ -85,13 +86,7 @@ class _Closes:
 
     def get(self, ticker: str) -> list[tuple[str, float]]:
         if ticker not in self._c:
-            out: list[tuple[str, float]] = []
-            for d, c in self.conn.execute(
-                    "SELECT substr(timestamp, 1, 10), close FROM price_bars WHERE tenant_id = ? AND ticker = ? "
-                    "AND timeframe = '1d' AND close > 0 ORDER BY timestamp", (TENANT, ticker)):
-                if date.fromisoformat(d).weekday() < 5 and (not out or out[-1][0] != d):
-                    out.append((d, float(c)))
-            self._c[ticker] = out
+            self._c[ticker] = [(d, float(c)) for d, c in session_bars(self.conn, ticker, tenant=TENANT)]
         return self._c[ticker]
 
     def window(self, ticker: str, after: str, sessions: int, *, inclusive: bool = False) -> list[tuple[str, float]] | None:
