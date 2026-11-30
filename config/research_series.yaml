@@ -65,6 +65,30 @@ series:
     licence: derived from Yahoo Finance data (personal research use)
     mechanism: "production discovery inputs on the bars production actually used (yfinance basis), and the universe definition"
 
+  # ── Static ticker attributes (observations.db ticker_attributes; app/research/alt_data.py industry) ──
+  attributes:
+    industry:
+      source: Polygon ticker details (sic_code) on the ticker's last pit.db session, grouped by alt_data.SIC_GROUPS
+      store: observations
+      frequency: static
+      knowable: static_assumed     # one SIC per ticker over the 2-year panel; reclassifications are not dated
+      licence: Polygon individual plan (personal research use)
+      mechanism: "stocks in one industry share demand, input-cost and regulatory shocks; enables industry-relative features"
+
+  # ── Per-stock (entity = ticker) and per-industry (entity = industry) series in observations.db ──
+  entity_series:
+    - id: wiki_pageviews
+      column: wiki_pv
+      entity: ticker
+      source: Wikimedia REST per-article daily user pageviews (en.wikipedia), ticker -> article via Wikidata P414/P249
+      store: observations
+      frequency: daily (UTC days)
+      knowable: published within hours of the UTC day's end (19:00 New York) -> available_at = D+1
+      strict: false                # available_at <= session: day D is used from session D+1
+      licence: "Wikimedia pageview data: CC0; Wikidata: CC0"
+      mechanism: "retail attention: attention spikes precede volatility and are linked to short-lived price pressure"
+      coverage: "1,129 of 1,576 pit_v2 tickers mapped (37 ambiguous tickers left unmapped), 2015-07 onward"
+
   # ── Present but not joined: measured too sparse or empty (inventory 2026-11-29) ──
   excluded:
     - {id: events, reason: "5,383 rows over 14 feeds for about 8 tickers, 2023-12..2026-04; 70 dated after they were written"}
@@ -72,6 +96,7 @@ series:
     - {id: scored_events, reason: "3,654 rows for 8 tickers; inherits the raw event's time"}
     - {id: fundamentals_snapshot, reason: "empty in every store"}
     - {id: intraday_bars, reason: "7-10 tickers, stale since 2026-04"}
+    - {id: apewisdom_reddit_mentions, reason: "not collected: no published API terms (terms page 404, 2026-11-30); awaiting a decision"}
 
 # ── Feature catalogue: one entry per distinct mathematical definition ─────────────────────────────
 # Quantities computed in more than one way keep distinct names when the definitions differ, so neither

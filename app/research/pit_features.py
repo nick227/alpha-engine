@@ -194,6 +194,43 @@ def ohlc_vols(conn: sqlite3.Connection, tickers: list[str], sessions: list[str])
     }
 
 
+def _entity_asof(oconn: sqlite3.Connection, series: str, sessions: list[str], *, strict: bool) -> pd.DataFrame:
+    """Long (d, entity, value): per entity, observations.asof over that entity's vintages."""
+    from app.research import observations as O
+
+    rows = pd.read_sql("SELECT entity, applies_at, available_at, value FROM observations WHERE series = ? "
+                       "AND available_at <= ?", oconn, params=(series, sessions[-1]))
+    out = []
+    for ent, g in rows.groupby("entity", sort=True):
+        v = O.asof(g[["applies_at", "available_at", "value"]], sessions, strict=strict)
+        out.append(pd.DataFrame({"d": sessions, "entity": ent, "value": v.to_numpy()}))
+    return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["d", "entity", "value"])
+
+
+def _join_entities(df: pd.DataFrame, oconn: sqlite3.Connection, reg: dict[str, Any],
+                   sessions: list[str]) -> tuple[pd.DataFrame, list[str]]:
+    """Registry `entity_series`: each joined on (d, ticker) or (d, industry). `attributes.industry` comes from
+    ticker_attributes and is static over the panel (documented assumption)."""
+    cols: list[str] = []
+    spec = reg["series"].get("attributes") or {}
+    has_attr = oconn.execute("SELECT 1 FROM sqlite_master WHERE name = 'ticker_attributes'").fetchone()
+    if spec.get("industry") and has_attr:
+        ind = dict(oconn.execute("SELECT ticker, industry FROM ticker_attributes WHERE industry IS NOT NULL"))
+        df["industry"] = df.ticker.map(ind)
+        cols.append("industry")
+    for e in reg["series"].get("entity_series") or []:
+        long = _entity_asof(oconn, e["id"], sessions, strict=bool(e.get("strict", True)))
+        if long.empty:
+            continue
+        key = {"ticker": "ticker", "industry": "industry"}[e["entity"]]
+        if key not in df:
+            raise ValueError(f"{e['id']} joins on {key}, which the dataset does not have")
+        long = long.rename(columns={"entity": key, "value": e["column"]})
+        df = df.merge(long, on=["d", key], how="left")
+        cols.append(e["column"])
+    return df, cols
+
+
 def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations: Path | None = None,
                   snapshot: Path | None = None, out_dir: Path = DATASETS, name: str = "pit_v1",
                   registry_path: Path | None = None) -> dict[str, Any]:
@@ -246,6 +283,13 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
         df[k] = frame.stack(future_stack=True).reindex(idx).to_numpy()
     conn.close()
 
+    # per-stock and per-industry series (observations.entity), and static ticker attributes (industry)
+    entity_cols: list[str] = []
+    if observations is not None:
+        oconn = sqlite3.connect(f"file:{observations}?mode=ro", uri=True)
+        df, entity_cols = _join_entities(df, oconn, reg, sessions)
+        oconn.close()
+
     # production discovery features, joined on the feature session they describe
     fs_cols: list[str] = []
     if snapshot is not None:
@@ -287,6 +331,7 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
         "knowable_rules": {"bars": "session_close", "fred": "ALFRED realtime_start, used from the next session",
                            "feature_snapshot": "close of as_of_date"},
         "keys": KEYS, "features": features, "labels": labels, "production_snapshot_columns": fs_cols,
+        "entity_columns": entity_cols,
         "rows": int(len(df)), "rows_by_year": years, "sessions": int(df.d.nunique()), "tickers": int(df.ticker.nunique()),
         "first": df.d.min(), "last": df.d.max(),
         "coverage": {c: round(float(df[c].notna().mean()), 4) for c in features + labels},

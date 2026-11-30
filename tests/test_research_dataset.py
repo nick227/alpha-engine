@@ -203,3 +203,42 @@ def test_ohlc_volatility_estimators_match_closed_forms(tmp_path: Path) -> None:
     assert v["vol_pk"].loc[last, "B"] == pytest.approx(0.0) and v["vol_cc"].loc[last, "B"] > 0.005
     assert v["vol_yz"].loc[last, "B"] > 0.005
     assert v["vol_cc"].loc[sessions[30], "A"] != v["vol_cc"].loc[sessions[30], "A"]   # NaN before 40 observations
+
+
+def test_per_stock_and_per_industry_series_join_on_their_own_keys_without_look_ahead(tmp_path: Path) -> None:
+    reg = O.registry()
+    reg["series"]["entity_series"] = [
+        {"id": "views", "column": "views", "entity": "ticker", "strict": False},
+        {"id": "ind_heat", "column": "ind_heat", "entity": "industry", "strict": True}]
+    reg_path = tmp_path / "reg.yaml"
+    reg_path.write_text(yaml.safe_dump(reg))
+    obs = _obs(tmp_path / "obs.db")
+    conn = sqlite3.connect(obs)
+    conn.execute("CREATE TABLE ticker_attributes (ticker TEXT PRIMARY KEY, sic_code TEXT, sic_description TEXT, "
+                 "industry TEXT, as_of TEXT, fetched_at TEXT, status TEXT NOT NULL)")
+    conn.executemany("INSERT INTO ticker_attributes VALUES (?, '', '', ?, '', '', 'ok')",
+                     [(t, "tech" if i % 2 else "banks") for i, t in enumerate(CS)])
+    cut = SESSIONS[150]
+    rows = []
+    for k, d in enumerate(SESSIONS):
+        nxt = SESSIONS[k + 1] if k + 1 < len(SESSIONS) else d
+        rows.append(("views", CS[1], d, nxt, float(k), "v", "{}"))           # day d, published at the next session
+        rows.append(("ind_heat", "tech", d, d, 1000.0 + k, "v", "{}"))
+        if d > cut:                                                            # late revisions of early values
+            rows.append(("views", CS[1], SESSIONS[10], d, 9e9, f"late{k}", "{}"))
+    O.upsert(conn, rows)
+    conn.commit()
+    conn.close()
+    m = F.build_dataset(top=30, warehouse=_pit(tmp_path / "pit.db"), observations=obs, out_dir=tmp_path / "ds",
+                        name="t", registry_path=reg_path)
+    df, _ = F.load_dataset("t", tmp_path / "ds")
+    assert {"industry", "views", "ind_heat"} <= set(m["entity_columns"])
+    pos = {d: i for i, d in enumerate(SESSIONS)}
+    s1 = df[df.ticker == CS[1]].set_index("d")
+    early = [d for d in s1.index if d <= cut]
+    assert all(s1.loc[d, "views"] == pos[d] - 1 for d in early)               # yesterday's count, never today's
+    assert s1.loc[early, "views"].max() < 9e9                                 # late revisions stay in the future
+    tech = df[df.industry == "tech"]
+    assert (tech.ind_heat == tech.d.map(pos) + 1000 - 1).all()                # strict: published d, used from d+1
+    assert df[df.industry == "banks"].ind_heat.isna().all()
+    assert set(df.industry.dropna()) == {"tech", "banks"} and "views" in m["features"]
