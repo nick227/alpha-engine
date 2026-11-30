@@ -125,6 +125,15 @@ STAGES: tuple[Stage, ...] = (
     Stage("evaluation", _evaluation, ("succeeded",)),
 )
 STAGE_NAMES = tuple(s.name for s in STAGES)
+# What each stage needs to have succeeded first (same market session; market_data: same UTC day).
+# Price ranges read only bars, so a failed discovery or predictions stage no longer withholds them.
+# Stages not listed (custom stage tuples) depend on the stage before them.
+DEPENDS: dict[str, tuple[str, ...]] = {
+    "discovery": ("market_data",),
+    "predictions": ("discovery",),
+    "ranges": ("market_data",),
+    "evaluation": ("discovery", "predictions", "ranges"),
+}
 
 
 def stage_status(stage: str, db: str) -> dict[str, Any] | None:
@@ -194,7 +203,8 @@ def _summarize(rec: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_due(db: str, *, now: datetime | None = None, stages: tuple[Stage, ...] = STAGES) -> dict[str, Any]:
-    """Run every stage that is due, in order, stopping at the first one that does not succeed."""
+    """Run every stage that is due, in order. A stage that does not succeed holds back the stages that depend
+    on it (DEPENDS); independent stages still run."""
     now = now or datetime.now(timezone.utc)
     day = now.date().isoformat()
     cycle_id = f"cyc_{uuid.uuid4().hex[:12]}"
@@ -205,9 +215,16 @@ def run_due(db: str, *, now: datetime | None = None, stages: tuple[Stage, ...] =
     conn.commit()
     out: dict[str, Any] = {"schema": SCHEMA, "cycle_id": cycle_id, "utc_day": day, "stages": {},
                            "interrupted_marked": interrupted}
+    ok: dict[str, bool] = {}
     try:
         session = market_session(conn)
-        for stage in stages:
+        for pos, stage in enumerate(stages):
+            needs = DEPENDS.get(stage.name, (stages[pos - 1].name,) if pos else ())
+            blocked = [n for n in needs if not ok.get(n, False)]
+            if blocked:
+                out["stages"][stage.name] = {"state": "waiting", "reason": f"needs {', '.join(blocked)}"}
+                ok[stage.name] = False
+                continue
             # market data is keyed by UTC day (it discovers the session); the rest by market session
             if stage.name == "market_data":
                 key_col, key = "utc_day", day
@@ -215,15 +232,18 @@ def run_due(db: str, *, now: datetime | None = None, stages: tuple[Stage, ...] =
                 session = market_session(conn)
                 if session is None:
                     out["stages"][stage.name] = {"state": "waiting", "reason": "no market session"}
-                    break
+                    ok[stage.name] = False
+                    continue
                 key_col, key = "market_session", session
             prior = _attempts(conn, stage=stage.name, key_col=key_col, key=key)
             if _succeeded(prior, stage.ok_states):
                 out["stages"][stage.name] = {"state": "done", "key": key}
+                ok[stage.name] = True
                 continue
             if _counted(prior) >= MAX_ATTEMPTS:
                 out["stages"][stage.name] = {"state": "exhausted", "attempts": _counted(prior), "key": key}
-                break
+                ok[stage.name] = False
+                continue
             storage = _storage(db)
             floor = _floor_mb()
             rid = f"rr_{uuid.uuid4().hex[:12]}"
@@ -248,8 +268,7 @@ def run_due(db: str, *, now: datetime | None = None, stages: tuple[Stage, ...] =
                           json.dumps(_summarize(rec), default=str)[:20000], rid))
             conn.commit()
             out["stages"][stage.name] = {"state": state, "attempt": len(prior) + 1, "reason": rec.get("reason")}
-            if state not in stage.ok_states:
-                break
+            ok[stage.name] = state in stage.ok_states
         out["market_session"] = market_session(conn)
         out["complete"] = completion(conn, out["market_session"])["complete"] if out["market_session"] else False
         return out

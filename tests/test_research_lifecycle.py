@@ -67,7 +67,7 @@ def test_failure_stops_downstream_and_is_retried_then_exhausted(tmp_path: Path) 
     fail = {"state": "failed", "error": "boom"}
     rec = Recorder({"predictions": [fail, fail, fail]})
     R.run_due(db, now=NOW, stages=rec.stages())
-    assert rec.calls == ["market_data", "discovery", "predictions"]  # evaluation waits
+    assert rec.calls == ["market_data", "discovery", "predictions", "ranges"]  # ranges need bars only; evaluation waits
     R.run_due(db, now=NOW, stages=rec.stages())
     R.run_due(db, now=NOW, stages=rec.stages())
     out = R.run_due(db, now=NOW, stages=rec.stages())
@@ -84,8 +84,23 @@ def test_recovery_resumes_from_the_failed_stage(tmp_path: Path) -> None:
     rec = Recorder({"discovery": [{"state": "blocked", "reason": "stale_inputs"}]})
     R.run_due(db, now=NOW, stages=rec.stages())
     R.run_due(db, now=NOW, stages=rec.stages())
-    assert rec.calls == ["market_data", "discovery", "discovery", "predictions", "ranges", "evaluation"]
+    assert rec.calls == ["market_data", "discovery", "ranges", "discovery", "predictions", "evaluation"]
     assert R.report(db)["stages"]["discovery"]["attempts"] == 2
+
+
+def test_failed_discovery_does_not_withhold_ranges_but_session_stays_incomplete(tmp_path: Path) -> None:
+    db = _db(tmp_path, ["2026-11-27"])
+    fail = {"state": "failed", "error": "boom"}
+    rec = Recorder({"discovery": [fail, fail, fail]})
+    for _ in range(4):
+        out = R.run_due(db, now=NOW, stages=rec.stages())
+    assert rec.calls.count("ranges") == 1 and "predictions" not in rec.calls and "evaluation" not in rec.calls
+    assert out["stages"]["ranges"] == {"state": "done", "key": "2026-11-27"}
+    assert out["stages"]["predictions"] == {"state": "waiting", "reason": "needs discovery"}
+    assert out["stages"]["evaluation"]["state"] == "waiting" and out["complete"] is False
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    assert R.lifecycle_qualification(conn, run_id="x", now=NOW) == ["LIFECYCLE_INCOMPLETE"]
 
 
 def test_lock_waits_do_not_exhaust_retries(tmp_path: Path) -> None:
