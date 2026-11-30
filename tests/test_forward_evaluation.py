@@ -253,3 +253,65 @@ def test_validation_requires_edge_robust_to_date_clustering() -> None:
                "entry": f"2026-10-{(i % 25) + 1:02d}", "exit": "x"} for i in range(200)]
     ok = E._perf_row("s", "7d", "prediction", spread, "now")
     assert ok[13] == "validated" and ok[17] > 0 and ok[18] == 25
+
+
+def _set_exit(conn, tickers, price: float) -> None:
+    for k in range(3):
+        for t in tickers:
+            conn.execute("UPDATE price_bars SET close = ? WHERE ticker = ? AND substr(timestamp,1,10) = ?",
+                         (price, t, str(DAYS[k + 6])))
+
+
+def test_bear_baseline_counts_ties_as_misses(tmp_path: Path) -> None:
+    # every comparison name is flat, exactly at the universe mean: nobody strictly trails it
+    conn = _discovery_case(tmp_path, cand_ret=-0.05, trend="bear")
+    _set_exit(conn, [f"U{u}" for u in range(40)], 100.0)
+    (p,) = E.compute_performance(conn, E._Closes(conn), now="n")
+    assert p["hit_rate"] == 1.0 and p["baseline_hit_rate"] == 0.0   # v1.1 patch gave 1 - share_above = 1.0
+    (tmp_path / "b").mkdir()
+    conn2 = _discovery_case(tmp_path / "b", cand_ret=0.0, trend="bear")
+    _set_exit(conn2, [f"U{u}" for u in range(40)], 100.0)
+    (p2,) = E.compute_performance(conn2, E._Closes(conn2), now="n")
+    assert p2["hit_rate"] == 0.0                                     # flat short at the mean is not a hit
+
+
+def test_rows_record_benchmark_and_method_and_stale_rows_are_removed(tmp_path: Path) -> None:
+    conn = _discovery_case(tmp_path, cand_ret=0.05)
+    (p,) = E.compute_performance(conn, E._Closes(conn), now="n")
+    assert p["method"] == E.METHOD and p["benchmark"].startswith("equal-weight mean of the eligible universe")
+    conn.execute("INSERT INTO strategy_forward_performance (tenant_id, strategy_id, horizon, family, n, hits, "
+                 "validated_edge, reason, computed_at) VALUES ('default', 'discovery:old', '5s', 'discovery', 40, "
+                 "40, 1, 'validated', 'old')")
+    E.compute_performance(conn, E._Closes(conn), now="n2")
+    left = [r[0] for r in conn.execute("SELECT strategy_id FROM strategy_forward_performance")]
+    assert left == ["discovery:volatility_breakout"]
+
+
+def test_comparison_names_with_data_breaks_are_dropped_and_coverage_is_required(tmp_path: Path) -> None:
+    conn = _discovery_case(tmp_path, cand_ret=0.05)
+    # 10 of 40 names jump 3x on the exit day: quarantined, the remaining 30 still meet the floor
+    _set_exit(conn, [f"U{u}" for u in range(10)], 300.0)
+    stats: dict = {}
+    (p,) = E.compute_performance(conn, E._Closes(conn), now="n", stats=stats)
+    assert p["n"] == 3 and stats == {"scored": 3}
+    # 21 broken names: 19 clean ones are below MIN_UNIVERSE, so nothing is scored rather than mis-scored
+    _set_exit(conn, [f"U{u}" for u in range(21)], 300.0)
+    stats = {}
+    assert E.compute_performance(conn, E._Closes(conn), now="n", stats=stats) == []
+    assert stats == {"comparison_universe_insufficient": 3}
+
+
+def test_candidate_is_excluded_from_its_own_universe(tmp_path: Path) -> None:
+    conn = _discovery_case(tmp_path, cand_ret=0.30)
+    # list the candidates in their own snapshot universe: a +30% name must not lift the benchmark it beats
+    for k in range(3):
+        conn.execute("INSERT INTO feature_snapshot (symbol, as_of_date) VALUES (?, ?)", (f"S{k}", str(DAYS[k])))
+    (p,) = E.compute_performance(conn, E._Closes(conn), now="n")
+    assert p["mean_excess_return"] == pytest.approx(0.30)
+
+
+def test_candidate_window_with_a_data_break_is_not_scored(tmp_path: Path) -> None:
+    conn = _discovery_case(tmp_path, cand_ret=2.0)   # +200% on one day: suspected split/data error
+    stats: dict = {}
+    assert E.compute_performance(conn, E._Closes(conn), now="n", stats=stats) == []
+    assert stats == {"candidate_window_missing_or_quarantined": 3}
