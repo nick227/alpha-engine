@@ -244,15 +244,22 @@ def test_ml_predictions_are_scored_on_excess_over_spy(tmp_path: Path) -> None:
 
 
 def test_validation_requires_edge_robust_to_date_clustering() -> None:
-    # 40 outcomes on 2 dates: one date all hits, one all misses -> row-level Wilson looks fine, clusters do not
-    samples = ([{"signed": 0.01, "ret": -0.01, "excess": 0.01, "entry": "2026-11-02", "exit": "x"}] * 35 +
-               [{"signed": -0.01, "ret": 0.01, "excess": 0.01, "entry": "2026-11-03", "exit": "x"}] * 5)
+    # 16 independent 5-session periods, but one period holds 200 hits and the other 15 only misses:
+    # the row-level Wilson bound passes, resampling whole periods does not
+    import pandas as pd
+
+    days = [d.date().isoformat() for d in pd.bdate_range("2026-01-05", periods=80)]
+    samples = ([{"signed": 0.01, "ret": -0.01, "excess": 0.01, "entry": days[0], "exit": "x"}] * 200 +
+               [{"signed": -0.01, "ret": 0.01, "excess": 0.01, "entry": days[5 * k], "exit": "x"}
+                for k in range(1, 16) for _ in range(4)])
     row = E._perf_row("s", "7d", "prediction", samples, "now")
+    assert row[21] == 16 and row[7] > row[9]
     assert row[13] == "edge_not_robust_to_date_clustering" and row[12] == 0
+    days = [d.date().isoformat() for d in __import__("pandas").bdate_range("2026-01-05", periods=125)]
     spread = [{"signed": 0.01 if i % 10 else -0.01, "ret": -0.01 if i % 2 else 0.01, "excess": 0.005,
-               "entry": f"2026-10-{(i % 25) + 1:02d}", "exit": "x"} for i in range(200)]
+               "entry": days[(i * 5) % 125], "exit": "x"} for i in range(200)]   # 25 entries 5 sessions apart
     ok = E._perf_row("s", "7d", "prediction", spread, "now")
-    assert ok[13] == "validated" and ok[17] > 0 and ok[18] == 25
+    assert ok[13] == "validated" and ok[17] > 0 and ok[18] == 25 and ok[21] == 25
 
 
 def _set_exit(conn, tickers, price: float) -> None:
@@ -326,3 +333,48 @@ def test_window_closes_hold_only_the_requested_range(tmp_path: Path) -> None:
     assert store.path("AAA", str(DAYS[10]), str(DAYS[12])) == [110.0, 111.0, 112.0]  # canonical row wins
     assert store.path("AAA", str(DAYS[9]), str(DAYS[12])) is None  # outside the loaded range
     assert store.path("AAA", str(DAYS[12]), str(DAYS[10])) is None
+
+
+def _daily_entries(days: list[str], per_day: int, *, hit: float = 0.9) -> list[dict]:
+    out = []
+    for d in days:
+        for k in range(per_day):
+            good = k < hit * per_day
+            out.append({"signed": 0.02 if good else -0.02, "ret": -0.01, "excess": 0.02 if good else -0.02,
+                        "entry": d, "exit": "x"})
+    return out
+
+
+def test_one_month_of_daily_entries_cannot_validate_at_20_sessions() -> None:
+    import pandas as pd
+
+    month = [d.date().isoformat() for d in pd.bdate_range("2026-03-02", "2026-03-31")]
+    samples = _daily_entries(month, 50)              # 1,100 rows, 22 dates, 90% hits vs a 0% baseline
+    row = E._perf_row("discovery:x", "20s", "discovery", samples, "now")
+    assert row[4] == 1100 and row[7] > 0.85          # the row-level Wilson bound alone would pass easily
+    assert row[13] == "insufficient_independent_periods (2 < 15)" and row[12] == 0 and row[21] == 2
+    # the same month is 5 periods at 5 sessions: still not enough
+    assert E._perf_row("discovery:x", "5s", "discovery", samples, "now")[13].startswith("insufficient_independent_periods")
+
+
+def test_fifteen_non_overlapping_periods_are_required_and_counted_on_the_session_calendar() -> None:
+    import pandas as pd
+
+    cal = [d.date().isoformat() for d in pd.bdate_range("2025-01-06", periods=400)]
+    fourteen = _daily_entries(cal[0:14 * 21:21], 5)
+    assert E._perf_row("p", "30d", "prediction", fourteen, "now", cal)[13] == "insufficient_independent_periods (14 < 15)"
+    fifteen = _daily_entries(cal[0:15 * 21:21], 5)
+    row = E._perf_row("p", "30d", "prediction", fifteen, "now", cal)
+    assert row[21] == 15 and row[13] == "validated"
+    # entries 20 sessions apart overlap a 21-session window: they do not count as new periods
+    assert E.independent_periods(_daily_entries(cal[0:15 * 20:20], 1), 21, cal) == 8
+    # a holiday-free business-day count must not turn a session gap of 20 into 21
+    holiday_cal = [d for d in cal if d != cal[10]]
+    a, b = holiday_cal[0], holiday_cal[20]
+    assert E.independent_periods([{"entry": a}, {"entry": b}], 21, holiday_cal) == 1
+
+
+def test_gate_reads_the_benchmark_calendar_and_records_periods(tmp_path: Path) -> None:
+    conn = _discovery_case(tmp_path, cand_ret=0.05)
+    (p,) = E.compute_performance(conn, E._Closes(conn), now="n")
+    assert p["independent_periods"] == 1 and p["method"] == "forward_eval/v1.2"
