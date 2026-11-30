@@ -27,7 +27,7 @@ import math
 import os
 import sqlite3
 import uuid
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +119,38 @@ class _Closes:
         if start in closes and end in closes:
             return closes[start], closes[end]
         return None
+
+
+class _WindowCloses:
+    """Session closes for many tickers over one bounded date range, held as compact arrays.
+
+    Discovery scoring compares each candidate with its whole eligible universe (~2,000 stocks per session).
+    Loading those stocks' full histories as Python tuples (as _Closes does for the ~150 prediction tickers)
+    would cost hundreds of MB on Railway; here each ticker keeps only [since, through] as two numpy arrays
+    (8 bytes per session for dates, 8 for closes)."""
+
+    def __init__(self, conn: sqlite3.Connection, tickers: set[str], *, since: str, through: str) -> None:
+        import numpy as np
+
+        self._np = np
+        self._d: dict[str, Any] = {}
+        self._c: dict[str, Any] = {}
+        for t in sorted(tickers):
+            rows = session_bars(conn, t, since=since, through=through, tenant=TENANT)
+            if rows:
+                self._d[t] = np.array([r[0] for r in rows], dtype="datetime64[D]")
+                self._c[t] = np.array([float(r[1]) for r in rows], dtype=float)
+
+    def path(self, ticker: str, start: str, end: str) -> list[float] | None:
+        """Closes for every stored session from `start` through `end` (both must be sessions), else None."""
+        d = self._d.get(ticker)
+        if d is None:
+            return None
+        np = self._np
+        i, j = np.searchsorted(d, np.datetime64(start)), np.searchsorted(d, np.datetime64(end))
+        if i >= len(d) or j >= len(d) or d[i] != np.datetime64(start) or d[j] != np.datetime64(end) or j < i:
+            return None
+        return self._c[ticker][i:j + 1].tolist()
 
 
 def _window_stats(win: list[tuple[str, float]], sign: int) -> dict[str, Any]:
@@ -254,16 +286,34 @@ def _discovery_samples(conn: sqlite3.Connection, closes: _Closes, groups: dict, 
     must have both sessions and no one-day move beyond MAX_DAILY_MOVE; a window is scored only with at least
     MIN_UNIVERSE clean names covering MIN_UNIVERSE_COVERAGE of the snapshot universe. v1 compared ret > 0
     with "always up" (ret > 0): identical for long-only candidates, so no discovery strategy could validate."""
+    rows = conn.execute(
+        "SELECT o.strategy_type, o.horizon_days, o.symbol, o.entry_date, o.exit_date, "
+        "json_extract(c.metadata_json, '$.feature_session'), json_extract(c.metadata_json, '$.trend_direction') "
+        "FROM discovery_candidate_outcomes o JOIN discovery_candidates c ON c.tenant_id = o.tenant_id "
+        "AND c.as_of_date = o.as_of_date AND c.symbol = o.symbol AND c.strategy_type = o.strategy_type "
+        "WHERE o.tenant_id = ? AND o.exit_close IS NOT NULL AND json_extract(c.metadata_json, '$.source') = ? "
+        "ORDER BY o.as_of_date, o.symbol, o.strategy_type, o.horizon_days",
+        (TENANT, DISCOVERY_SOURCE)).fetchall()
+    if not rows:
+        return
+    sessions = sorted({str(r[5]) for r in rows if r[5]})
+    members: dict[str, list[str]] = {}
+    for i in range(0, len(sessions), 500):
+        chunk = sessions[i:i + 500]
+        for fs, sym in conn.execute("SELECT DISTINCT as_of_date, symbol FROM feature_snapshot WHERE as_of_date IN "
+                                    f"({','.join('?' * len(chunk))})", chunk):
+            members.setdefault(str(fs), []).append(str(sym))
+    store = _WindowCloses(conn, {str(r[2]) for r in rows} | {s_ for v in members.values() for s_ in v},
+                          since=min(str(r[3]) for r in rows), through=max(str(r[4]) for r in rows))
     cache: dict[tuple[str, str, str], tuple[dict[str, float], int]] = {}
 
     def universe(fs: str, entry: str, exit_: str) -> tuple[dict[str, float], int]:
         key = (fs, entry, exit_)
         if key not in cache:
-            syms = [str(r[0]) for r in conn.execute(
-                "SELECT DISTINCT symbol FROM feature_snapshot WHERE as_of_date = ?", (fs,))]
+            syms = members.get(fs, [])
             rets = {}
             for sym in syms:
-                r = _clean_return(closes.path(sym, entry, exit_))
+                r = _clean_return(store.path(sym, entry, exit_))
                 if r is not None:
                     rets[sym] = r
             cache[key] = (rets, len(syms))
@@ -272,15 +322,8 @@ def _discovery_samples(conn: sqlite3.Connection, closes: _Closes, groups: dict, 
     def skip(reason: str) -> None:
         stats[reason] = stats.get(reason, 0) + 1
 
-    for stype, h, sym, entry_date, exit_date, fs, trend in conn.execute(
-            "SELECT o.strategy_type, o.horizon_days, o.symbol, o.entry_date, o.exit_date, "
-            "json_extract(c.metadata_json, '$.feature_session'), json_extract(c.metadata_json, '$.trend_direction') "
-            "FROM discovery_candidate_outcomes o JOIN discovery_candidates c ON c.tenant_id = o.tenant_id "
-            "AND c.as_of_date = o.as_of_date AND c.symbol = o.symbol AND c.strategy_type = o.strategy_type "
-            "WHERE o.tenant_id = ? AND o.exit_close IS NOT NULL AND json_extract(c.metadata_json, '$.source') = ? "
-            "ORDER BY o.as_of_date, o.symbol, o.strategy_type, o.horizon_days",
-            (TENANT, DISCOVERY_SOURCE)):
-        ret = _clean_return(closes.path(str(sym), str(entry_date), str(exit_date)))
+    for stype, h, sym, entry_date, exit_date, fs, trend in rows:
+        ret = _clean_return(store.path(str(sym), str(entry_date), str(exit_date)))
         if ret is None:
             skip("candidate_window_missing_or_quarantined")
             continue
@@ -425,9 +468,6 @@ def run(db_path: str, *, trigger: str = "manual") -> dict[str, Any]:
                 rec["performance"] = {f"{p['strategy_id']}|{p['horizon']}": {"n": p["n"], "reason": p["reason"]}
                                       for p in perf}
                 rec["consensus"] = build_consensus(conn, perf, now=now, run_id=run_id)
-                from app.forecast.price_range import evaluate_matured
-
-                rec["price_ranges"] = evaluate_matured(conn, now=now)
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")

@@ -287,18 +287,8 @@ def evaluate_matured(conn: sqlite3.Connection, *, now: str) -> dict[str, int]:
     cache: dict[tuple[str, str], list[tuple[str, float]]] = {}
     for t, s, h, m, l80, u80, l50, u50 in pending:
         key = (t, s)
-        if key not in cache:
-            seen: dict[str, tuple[bool, float]] = {}
-            for ts, c in conn.execute("SELECT timestamp, close FROM price_bars WHERE tenant_id = ? AND ticker = ? "
-                                      "AND timeframe = '1d' AND substr(timestamp, 1, 10) > ? AND close > 0 "
-                                      "ORDER BY timestamp LIMIT 80", (TENANT, t, s)):
-                d = str(ts)[:10]
-                if date.fromisoformat(d).weekday() >= 5:
-                    continue
-                canonical = str(ts).endswith("T00:00:00+00:00")
-                if d not in seen or (canonical and not seen[d][0]):
-                    seen[d] = (canonical, float(c))
-            cache[key] = sorted((d, v) for d, (_, v) in seen.items())
+        if key not in cache:   # the shared session reader: same canonical-row rule as every other stage
+            cache[key] = [(d, float(c)) for d, c in session_bars(conn, t, since=s, tenant=TENANT) if d > s][:80]
         after = cache[key]
         if len(after) < h:
             continue
@@ -375,6 +365,9 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     rec["persisted"] = persist(conn, fc, backtests, session=session, run_id=run_id, now=now)
+                    # scoring matured forecasts belongs to this stage: it needs bars only, so a failed
+                    # discovery or predictions stage (which holds back evaluation) no longer withholds it
+                    rec["evaluated"] = evaluate_matured(conn, now=now)
                     conn.execute("COMMIT")
                 except Exception:
                     conn.execute("ROLLBACK")

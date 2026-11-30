@@ -315,3 +315,14 @@ def test_candidate_window_with_a_data_break_is_not_scored(tmp_path: Path) -> Non
     stats: dict = {}
     assert E.compute_performance(conn, E._Closes(conn), now="n", stats=stats) == []
     assert stats == {"candidate_window_missing_or_quarantined": 3}
+
+
+def test_window_closes_hold_only_the_requested_range(tmp_path: Path) -> None:
+    """Discovery universes are loaded as bounded compact arrays, not whole histories."""
+    conn = _db(tmp_path, {"AAA": [100.0 + i for i in range(60)]})
+    conn.execute("INSERT INTO price_bars VALUES ('default', 'AAA', '1d', ?, 1, 1, 1, 999, 1)", (str(DAYS[10]),))  # bare-date legacy dup
+    store = E._WindowCloses(conn, {"AAA", "NONE"}, since=str(DAYS[10]), through=str(DAYS[14]))
+    assert len(store._c["AAA"]) == 5 and "NONE" not in store._c
+    assert store.path("AAA", str(DAYS[10]), str(DAYS[12])) == [110.0, 111.0, 112.0]  # canonical row wins
+    assert store.path("AAA", str(DAYS[9]), str(DAYS[12])) is None  # outside the loaded range
+    assert store.path("AAA", str(DAYS[12]), str(DAYS[10])) is None

@@ -103,10 +103,12 @@ def test_run_persists_evaluates_and_serves(tmp_path: Path, monkeypatch: pytest.M
     rec = P.run(path, today=_d(2026, 11, 29))
     assert rec["state"] == "succeeded", rec
     assert rec["persisted"]["forecasts_written"] == 60 and set(rec["backtest"]) == {5, 21}
-    assert P.run(path, today=_d(2026, 11, 29))["persisted"]["forecasts_written"] == 0  # idempotent
+    # the ranges stage scores matured forecasts itself (it needs bars only, not discovery or predictions)
+    assert rec["evaluated"] == {"evaluated": 30, "pending": 30}  # 21-session horizons have not matured yet
+    again = P.run(path, today=_d(2026, 11, 29))
+    assert again["persisted"]["forecasts_written"] == 0 and again["evaluated"] == {"evaluated": 0, "pending": 30}
     conn = sqlite3.connect(path)
-    out = P.evaluate_matured(conn, now="n")
-    assert out == {"evaluated": 30, "pending": 30}  # 21-session horizons have not matured yet
+    assert P.evaluate_matured(conn, now="n") == {"evaluated": 0, "pending": 30}  # idempotent
     real, s5 = conn.execute("SELECT realized_session, horizon_sessions FROM price_range_forecasts WHERE ticker='T00' "
                             "AND horizon_sessions=5").fetchone()
     assert real == "2026-12-04"  # 5 sessions after Friday 2026-11-27
