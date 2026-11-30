@@ -377,23 +377,34 @@ def _oof_part(lab: pd.DataFrame, te: np.ndarray, k: int, res: dict[str, np.ndarr
     return part.reset_index(drop=True)
 
 
-def run_oof(sc: Scenario, data: Data, *, stage: str, shuffle_labels: bool = False) -> tuple[pd.DataFrame, int]:
-    t = TARGETS[sc.target]
-    kind = t["kind"]
-    fold_list = folds(data.dates, data.holdout_start, t["h"], holdout=(stage == "holdout"))
+def _fold_list(sc: Scenario, data: Data, stage: str) -> list[tuple[list[str], list[str]]]:
+    fold_list = folds(data.dates, data.holdout_start, TARGETS[sc.target]["h"], holdout=(stage == "holdout"))
     if stage == "screen":
         fold_list = fold_list[-1:]
     if not fold_list:
         raise LabError("no folds: dataset too short")
     if stage != "holdout" and any(d >= data.holdout_start for _, test in fold_list for d in test):
         raise HoldoutLocked("a fold reaches into the locked holdout")
+    return fold_list
+
+
+def labels(sc: Scenario, data: Data, *, shuffle: bool = False) -> pd.DataFrame:
+    """Target labels; with shuffle, outcomes are permuted among the stocks of each date (seeded by the
+    scenario hash), keeping each date's distribution but breaking any link to the stock's inputs."""
     lab = target_frame(data, sc.target)
-    if shuffle_labels:                                            # luck calibration: break any real link per date
+    if shuffle:
         rng = np.random.default_rng(sc.seed())
         cols = [c for c in ("ret", "y") if c in lab]
-        perm = lab.groupby("d").indices
-        for d, rows in perm.items():
+        for _, rows in lab.groupby("d").indices.items():
             lab.loc[rows, cols] = lab.loc[rng.permutation(rows), cols].to_numpy()
+    return lab
+
+
+def run_oof(sc: Scenario, data: Data, *, stage: str, shuffle_labels: bool = False,
+            lab: pd.DataFrame | None = None) -> tuple[pd.DataFrame, int]:
+    kind = TARGETS[sc.target]["kind"]
+    fold_list = _fold_list(sc, data, stage)
+    lab = labels(sc, data, shuffle=shuffle_labels) if lab is None else lab
     X = pd.DataFrame({e: data.evaluator(e) for e in sc.inputs})
     idx_by_date = data.panel.groupby("d").indices
     parts = []
@@ -446,9 +457,10 @@ def run_scenario(sc: Scenario, data: Data, *, stage: str = "full", conn: sqlite3
     if stage == "holdout" and conn is None:
         raise HoldoutLocked("holdout runs must be recorded in the ledger")
     t = TARGETS[sc.target]
-    oof, n_folds = run_oof(sc, data, stage=stage, shuffle_labels=shuffle_labels)
+    lab = labels(sc, data, shuffle=shuffle_labels)               # model and baseline see the same labels
+    oof, n_folds = run_oof(sc, data, stage=stage, lab=lab)
     m = summarize(oof, t["kind"], t["h"])
-    base = _resolve_baseline(sc, data, stage, conn)
+    base = _resolve_baseline(sc, data, stage, conn, lab)
     cmp_ = compare(m, base, t["kind"], t["h"])
     rec = {"scenario": sc.id, "target": sc.target, "stage": stage, "folds": n_folds,
            "metrics": {k: v for k, v in m.items() if k != "per_date"},
@@ -461,19 +473,20 @@ def run_scenario(sc: Scenario, data: Data, *, stage: str = "full", conn: sqlite3
     return rec
 
 
-def _resolve_baseline(sc: Scenario, data: Data, stage: str, conn: sqlite3.Connection | None) -> dict[str, Any]:
+def _resolve_baseline(sc: Scenario, data: Data, stage: str, conn: sqlite3.Connection | None,
+                      lab: pd.DataFrame | None = None) -> dict[str, Any]:
     t = TARGETS[sc.target]
     if sc.baseline in ("price_range_v2", "zero", "base_rate"):
-        fold_list = folds(data.dates, data.holdout_start, t["h"], holdout=(stage == "holdout"))
-        if stage == "screen":
-            fold_list = fold_list[-1:]
-        oof = _baseline_oof(data, sc.target, target_frame(data, sc.target), fold_list, sc.baseline)
+        lab = target_frame(data, sc.target) if lab is None else lab
+        oof = _baseline_oof(data, sc.target, lab, _fold_list(sc, data, stage), sc.baseline)
         if sc.baseline == "zero":   # no ranking information: a rank IC of exactly 0 on every test date
             dates = sorted(oof.dropna(subset=["ret"]).d.unique())
             return {"rows": int(len(oof)), "dates": len(dates), "rank_ic": 0.0, "per_date": {d: 0.0 for d in dates}}
         return summarize(oof, t["kind"], t["h"])
     if conn is None:
         raise LabError(f"baseline {sc.baseline!r} is a scenario: it needs the ledger")
+    if stage == "noise":
+        raise LabError("noise runs need a built-in baseline (the stored scenario run was not shuffled)")
     row = conn.execute("SELECT oof_path FROM runs WHERE scenario_id = ? AND target = ? AND stage = ? AND oof_path IS NOT NULL "
                        "ORDER BY created_at DESC LIMIT 1", (sc.baseline, sc.target, stage)).fetchone()
     if row is None:
@@ -567,6 +580,8 @@ def main() -> int:
     c.add_argument("--members", required=True)
     z = sub.add_parser("noise")
     z.add_argument("id")
+    for sp in (r, z):
+        sp.add_argument("--dataset", default=DATASET, help=f"dataset name under datasets/ (default {DATASET})")
     a = ap.parse_args()
     if a.cmd == "new":
         print(new_scenario(a.id, target=a.target, family=a.family))
@@ -580,7 +595,7 @@ def main() -> int:
     if a.cmd == "combine":
         _print(combine(conn, a.target, [m.strip() for m in a.members.split(",") if m.strip()]))
         return 0
-    data = Data.load()
+    data = Data.load(a.dataset)
     if a.cmd == "noise":
         _print(run_scenario(load_scenario(a.id), data, stage="noise", conn=conn, shuffle_labels=True))
         return 0
