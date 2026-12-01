@@ -1,0 +1,10 @@
+id: fm_scale_range21
+hypothesis: A zero-shot foundation model (Chronos-Bolt small, weights from 2024-11), given only each stock's own closes, sets better range widths
+  than v2.
+family: fm_zero_shot
+inputs:
+- (fm_hi21 - fm_lo21) / 2.5631 / 4.58257569496
+target: range_21s
+method: scale
+baseline: price_range_v2
+horizon: 21

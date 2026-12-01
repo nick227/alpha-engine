@@ -1,0 +1,18 @@
+id: knn_k50_range21
+hypothesis: Ranges set from the 50 most similar past situations (today's and this week's move, short vs long volatility, distance from the high,
+  VIX, market volatility trend) beat v2.
+family: knn_conformal
+inputs:
+- abs(r1 / sigma_v2)
+- r5 / (sigma_v2 * 2.2360679775)
+- log(vol21 / sigma_v2)
+- dist_high126
+- log(mac_VIXCLS)
+- log(mkt_rv21 / mkt_rv252)
+target: range_21s
+method: knn
+baseline: price_range_v2
+horizon: 21
+params:
+  k: 50
+lane: macro
