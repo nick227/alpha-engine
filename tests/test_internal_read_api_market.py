@@ -354,3 +354,18 @@ def test_ranking_top_includes_daily_change_pct_per_ticker(market_client: TestCli
     assert by_ticker["CHEAP"]["dailyChangePct"] == pytest.approx(21.4286, abs=0.0001)
 
 
+
+
+def test_coverage_requires_service_key_and_does_not_admit_trading(market_client, monkeypatch):
+    assert market_client.put('/api/market-data/coverage', json={'symbols': ['ZZTEST']}).status_code == 401
+    monkeypatch.setenv('INTERNAL_READ_KEY', 'coverage-test-key')
+    headers = {'X-Internal-Key': 'coverage-test-key'}
+    response = market_client.put('/api/market-data/coverage', json={'symbols': ['zztest', 'ZZTEST']}, headers=headers)
+    assert response.status_code == 200
+    assert response.json()['symbols'] == ['ZZTEST']
+    assert market_client.get('/api/market-data/core', headers=headers).status_code == 200
+    data = market_client.get('/api/market-data/observations?symbols=TST,ZZTEST', headers=headers)
+    assert data.status_code == 200
+    assert data.json()['observations'][0]['price'] == 110
+    assert data.json()['observations'][1]['price'] is None
+    assert market_client.get('/api/market/session-close?ticker=ZZTEST', headers=headers).status_code == 404

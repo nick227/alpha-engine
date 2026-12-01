@@ -26,6 +26,12 @@ tiers:
     window_days: 400
     calendar: exchange
 
+  coverage:
+    subscriptions: true        # personal holdings/programs/watchlists; never ranking admission
+    required: false            # unavailable personal symbols must not block core research
+    window_days: 400
+    calendar: exchange
+
 fetch:
   chunk_size: 100              # symbols per provider request
   pause_seconds: 2.0           # between requests
@@ -52,7 +58,7 @@ freshness:
   crypto_max_lag_days: 3
   crypto_symbols: [BTC-USD, ETH-USD]
   # required fraction of a tier's symbols that must be current for the tier to pass
-  min_coverage: {macro: 1.0, active: 0.95, broad: 0.90}
+  min_coverage: {macro: 1.0, active: 0.95, broad: 0.90, coverage: 0.0}
   # FRED publication cadence -> calendar days allowed since the latest observation
   fred_max_age_days: {daily: 10, weekly: 17, monthly: 75}
   fred_frequency: {ICSA: weekly, M2SL: monthly, UNRATE: monthly, FEDFUNDS: monthly}

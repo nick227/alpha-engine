@@ -117,7 +117,7 @@ def test_real_config_covers_ml_and_regime_inputs() -> None:
     syms, series = mconf.factor_inputs()
     assert {"^VIX", "^VIX3M", "BTC-USD", "CL=F", "DX-Y.NYB", "TLT", "IWM"} <= set(syms)
     assert {"T10Y2Y", "DGS10", "BAMLH0A0HYM2"} <= set(series)
-    assert [t.name for t in mconf.tiers()] == ["macro", "active", "broad"]
+    assert [t.name for t in mconf.tiers()] == ["macro", "active", "broad", "coverage"]
 
 
 def test_broad_tier_uses_median_liquidity_and_tiers_are_disjoint(tmp_path: Path) -> None:
@@ -304,3 +304,21 @@ def test_fred_api_used_with_key_and_key_never_in_errors(monkeypatch: pytest.Monk
         fred_store.fetch_fred("BAD", "2026-11-01")
     assert "sekret123" not in str(err.value) and "<redacted>" in str(err.value)
     assert "sekret123" not in fred_store.redact("x api_key=sekret123&y")
+
+
+def test_subscription_tier_uses_existing_refresh_without_blocking_core(tmp_path, monkeypatch):
+    from app.market_data.coverage import replace_coverage, ingestion_health
+    path = _db(tmp_path)
+    cfg = copy.deepcopy(CFG)
+    cfg['tiers'] = {'coverage': {'subscriptions': True, 'required': False, 'window_days': 30}}
+    cfg['freshness']['min_coverage']['coverage'] = 0.0
+    conn = sqlite3.connect(path)
+    replace_coverage(conn, ['ZZTEST'])
+    conn.close()
+    result = job.refresh(path, cfg=cfg, today=TODAY, include_fred=False,
+                         fetch_bars=lambda symbols, days: {}, sleep=lambda _: None)
+    assert result['state'] == 'succeeded'
+    assert result['tiers']['coverage']['state'] == 'partial'
+    conn = sqlite3.connect(path)
+    assert ingestion_health(conn, 'ZZTEST')['lastError'] == 'provider_returned_no_valid_bars'
+    conn.close()
