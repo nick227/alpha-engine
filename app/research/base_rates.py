@@ -14,7 +14,9 @@ Outcomes per cell and horizon h in (1, 5, 21) sessions, close t -> close t+h (ra
 the all-days mean with a date-block bootstrap 95% CI over the episode dates (research.evaluation). Stability:
 the pre-holdout dates are split in two halves; "differs from normal" only if both halves' CIs exclude 0 on the
 same side; otherwise "no reliable difference". Spread: (cell p90 - p10) / (all-days p90 - p10), with a date-block
-bootstrap CI; "wider" / "narrower than normal" only when the CI excludes 1. Cells under MIN_EPISODES are served as
+bootstrap CI; "wider" / "narrower than normal" only when the CI excludes 1. Standardized spread: the same ratio on
+outcomes divided by sigma_v2 x sqrt(h) (the stock's own expected range), so a cell of volatile stocks is not "wider"
+merely because its stocks are volatile; "more" / "less than its usual range" only when its CI excludes 1. Cells under MIN_EPISODES are served as
 counts only.
 
 Holdout: rows whose outcome window reaches the locked last 6 months are excluded, so the vault stays clean.
@@ -92,6 +94,7 @@ def _states(df):
         df[k] = [bucket(k, v) for v in df[f"{k}_v"].to_numpy(dtype=float)]
     nxt_d, nxt_r1 = g.d.shift(-1), g.r1.shift(-1)
     df["y1"] = nxt_r1.where(nxt_d.notna())
+    df["z1"] = df.y1 / df.sigma_v2                         # outcomes in the stock's own expected-range units
     return df, pd
 
 
@@ -115,7 +118,8 @@ def spread_ci(dates_idx: np.ndarray, y: np.ndarray, h: int, spread_all: float, *
     return float(np.percentile(out, 2.5)), float(np.percentile(out, 97.5))
 
 
-def _cell_stats(rows, dates_idx, y, h, mean_all, half_split, reps=1000, spread_all=None) -> dict[str, Any]:
+def _cell_stats(rows, dates_idx, y, h, mean_all, half_split, reps=1000, spread_all=None, z=None,
+                zspread_all=None) -> dict[str, Any]:
     from app.research import evaluation as EV
 
     ep = episodes(dates_idx, h)
@@ -145,6 +149,16 @@ def _cell_stats(rows, dates_idx, y, h, mean_all, half_split, reps=1000, spread_a
         out["spread_ci_low"], out["spread_ci_high"] = lo, hi
         out["spread_label"] = ("wider than normal" if lo > 1 else "narrower than normal" if hi < 1
                                else "no reliable spread difference")
+    if zspread_all is not None and z is not None:
+        ok = np.isfinite(z)
+        zz, dz = z[ok], dates_idx[ok]
+        if len(zz) and len(np.unique(dz)) >= 2:
+            q10, q90 = np.quantile(zz, [0.10, 0.90])
+            out["std_spread_ratio"] = float((q90 - q10) / zspread_all)
+            lo, hi = spread_ci(dz, zz, h, zspread_all)
+            out["std_spread_ci_low"], out["std_spread_ci_high"] = lo, hi
+            out["std_spread_label"] = ("more than its usual range" if lo > 1 else "less than its usual range"
+                                       if hi < 1 else "no reliable difference from its usual range")
     return out
 
 
@@ -170,17 +184,23 @@ def build(dataset: str = "pit_v4", *, record_ledger: bool = True, datasets_dir: 
         mean_all = float(base[col].mean())
         q10, q90 = np.quantile(base[col].to_numpy(dtype=float), [0.10, 0.90])
         spread_all = float(q90 - q10)
+        zcol = f"z{h}"
+        zall = base[zcol].to_numpy(dtype=float)
+        zall = zall[np.isfinite(zall)]
+        zq10, zq90 = np.quantile(zall, [0.10, 0.90])
+        zspread_all = float(zq90 - zq10)
         for view, dims in VIEWS.items():
             sub = base.dropna(subset=list(dims))
             for key, grp in sub.groupby(list(dims)):
                 key = key if isinstance(key, tuple) else (key,)
                 stats = _cell_stats(grp, grp.si.to_numpy(), grp[col].to_numpy(dtype=float), h, mean_all, half_split,
-                                    spread_all=spread_all)
+                                    spread_all=spread_all, z=grp[zcol].to_numpy(dtype=float), zspread_all=zspread_all)
                 recs.append({"view": view, "cell": "|".join(f"{d}={k}" for d, k in zip(dims, key)), "horizon": h,
                              **{k: v for k, v in stats.items() if k != "diff_ci95"},
                              "diff_ci_low": (stats.get("diff_ci95") or [None, None])[0],
                              "diff_ci_high": (stats.get("diff_ci95") or [None, None])[1],
-                             "all_days_mean": mean_all, "all_days_spread": spread_all})
+                             "all_days_mean": mean_all, "all_days_spread": spread_all,
+                             "all_days_std_spread": zspread_all})
                 trials += 1
     table = pd.DataFrame(recs)
     as_of = sessions[cut - 1]
@@ -198,6 +218,8 @@ def build(dataset: str = "pit_v4", *, record_ledger: bool = True, datasets_dir: 
            "cells_differ_from_normal": int(len(survive)),
            "cells_spread_differs": int(table.get("spread_label", pd.Series(dtype=str)).isin(
                ["wider than normal", "narrower than normal"]).sum()),
+           "cells_std_spread_differs": int(table.get("std_spread_label", pd.Series(dtype=str)).isin(
+               ["more than its usual range", "less than its usual range"]).sum()),
            "trials": trials,
            "stability_rule": "differs from normal only if the CI excludes 0 on the same side in both halves"}
     (store / MANIFEST.name).write_text(json.dumps(man, indent=1))

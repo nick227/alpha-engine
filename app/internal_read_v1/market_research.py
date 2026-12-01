@@ -237,6 +237,10 @@ def _cell_out(row: dict) -> dict:
             out["spread_ratio"] = float(row["spread_ratio"])
             out["spread_ci95"] = [float(row["spread_ci_low"]), float(row["spread_ci_high"])]
             out["spread_label"] = row["spread_label"]
+        if row.get("std_spread_ratio") is not None and row["std_spread_ratio"] == row["std_spread_ratio"]:
+            out["std_spread_ratio"] = float(row["std_spread_ratio"])
+            out["std_spread_ci95"] = [float(row["std_spread_ci_low"]), float(row["std_spread_ci_high"])]
+            out["std_spread_label"] = row["std_spread_label"]
     return out
 
 
@@ -298,11 +302,11 @@ def _base_rate_sentence(views: list[dict]) -> str | None:
             what = "situations like today's" if v["view"] == "full" else "days with a similar move"
             avg = ("the average outcome differed from normal" if h5["label"] == B.LABEL_DIFFERS
                    else "the average outcome was not different from normal")
-            if h5.get("spread_label") in ("wider than normal", "narrower than normal"):
-                size = (f"{h5['spread_ratio']:.1f}× wider than" if h5["spread_ratio"] > 1
-                        else f"{h5['spread_ratio']:.1f}× as wide as")
-                return (f"Historically, after {what} ({h5['episodes']} independent episodes) the range of 5-session "
-                        f"outcomes was {size} a normal week; {avg}.")
+            if h5.get("std_spread_label") in ("more than its usual range", "less than its usual range"):
+                size = (f"{h5['std_spread_ratio']:.1f}× more than" if h5["std_spread_ratio"] > 1
+                        else f"{h5['std_spread_ratio']:.1f}× as much as")
+                return (f"Historically, after {what} ({h5['episodes']} independent episodes) stocks moved {size} "
+                        f"their usual 5-session range; {avg}.")
             tail = ("a reliable difference from a normal week" if h5["label"] == B.LABEL_DIFFERS
                     else "no reliable difference from a normal week")
             return (f"Historically, {what} ({h5['episodes']} independent episodes) were followed by a rise "

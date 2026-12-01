@@ -81,7 +81,12 @@ def _with_table(monkeypatch: pytest.MonkeyPatch, as_of: str = "2026-05-27", spre
                              "diff_ci_low": -0.004, "diff_ci_high": 0.006,
                              **({"spread_ratio": spread, "spread_ci_low": spread - 0.2, "spread_ci_high": spread + 0.2,
                                  "spread_label": "wider than normal" if spread - 0.2 > 1 else "narrower than normal"
-                                 if spread + 0.2 < 1 else "no reliable spread difference"} if spread else {})})
+                                 if spread + 0.2 < 1 else "no reliable spread difference",
+                                 "std_spread_ratio": spread, "std_spread_ci_low": spread - 0.2,
+                                 "std_spread_ci_high": spread + 0.2,
+                                 "std_spread_label": "more than its usual range" if spread - 0.2 > 1 else
+                                 "less than its usual range" if spread + 0.2 < 1 else
+                                 "no reliable difference from its usual range"} if spread else {})})
     man = {"table": "x", "tableAsOf": as_of, "dataset": "pit_v4", "built_at": "2026-12-01T09:00:00+00:00",
            "min_episodes": B.MIN_EPISODES}
     monkeypatch.setattr(B, "load", lambda: (man, pd.DataFrame(rows)))
@@ -144,14 +149,14 @@ def test_the_shipped_table_and_manifest_are_consistent() -> None:
     assert set(table.horizon) == set(B.HORIZONS)
 
 
-@pytest.mark.parametrize("spread,lead", [(1.6, "1.6× wider than a normal week"), (0.5, "0.5× as wide as a normal week"),
-                                         (1.1, None)])
-def test_the_sentence_leads_with_spread_only_when_its_ci_excludes_one(monkeypatch, spread, lead) -> None:
+@pytest.mark.parametrize("spread,lead", [(1.3, "moved 1.3× more than their usual 5-session range"),
+                                         (0.5, "moved 0.5× as much as their usual 5-session range"), (1.1, None)])
+def test_the_sentence_leads_with_the_standardized_spread_only_when_its_ci_excludes_one(monkeypatch, spread, lead) -> None:
     _with_table(monkeypatch, spread=spread)
     br = MR.build_market_research(_stock_db(), ticker="AAPL", session=S3, bars_loader=_loader(S3))["baseRates"]
     s = br["summary"]
     h5 = next(v for v in br["views"] if v["view"] == "move1")["horizons"]["5"]
-    assert h5["spread_ratio"] == spread and len(h5["spread_ci95"]) == 2
+    assert h5["std_spread_ratio"] == spread and len(h5["std_spread_ci95"]) == 2
     if lead:
         assert lead in s and "the average outcome was not different from normal" in s
         nums = {float(x) for x in re.findall(r"\d+\.?\d*", s)}
