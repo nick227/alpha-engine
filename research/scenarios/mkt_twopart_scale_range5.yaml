@@ -9,3 +9,4 @@ target: range_5s
 method: scale
 baseline: price_range_v2
 horizon: 5
+lane: macro

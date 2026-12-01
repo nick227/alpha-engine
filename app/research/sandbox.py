@@ -120,7 +120,7 @@ def build(name: str = "sandbox_v1") -> dict:
     manifest = {
         "name": name, "schema": "alpha-engine-research-dataset/v1", "kind": "long_history_sandbox",
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "code": F._commit(),
-        "holdout_months": HOLDOUT_MONTHS,
+        "holdout_months": HOLDOUT_MONTHS, "lane": "macro",
         "inputs": [{"role": "etf_bars", "path": str(ETF_CACHE), "sha256": _sha(ETF_CACHE)},
                    {"role": "observations", "path": str(OBS), "sha256": _sha(OBS)}],
         "entities": {**{t: {"class": "equity_etf", "source": "yfinance (auto_adjust)"} for t in ETFS},
