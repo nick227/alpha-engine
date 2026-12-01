@@ -25,6 +25,13 @@ def _current_method() -> str:
     return METHOD
 
 
+def _served() -> tuple[str, tuple[str, ...]]:
+    """SQL guard and params that keep shadow methods (recorded and scored, never served) out of every read."""
+    from app.forecast.range_shadow import SHADOW_METHODS
+
+    return f"method NOT IN ({','.join('?' * len(SHADOW_METHODS))})", tuple(SHADOW_METHODS)
+
+
 METHOD_NOTE = {
     "method": "price_range/v2",
     "range": "close x (1 + z_q x sigma x sqrt(h)); sigma = sqrt(0.5 s63^2 + 0.5 s252^2) (63-session daily "
@@ -110,7 +117,9 @@ def _historical(conn: sqlite3.Connection, horizon: int | None, cutoff: str | Non
     row = fetch_one(conn, "SELECT run_id FROM price_range_calibration WHERE method = ?" + guard
                     + " ORDER BY computed_at DESC LIMIT 1", (_current_method(), *cut_params))
     if not row and not cutoff:
-        row = fetch_one(conn, "SELECT run_id FROM price_range_calibration ORDER BY computed_at DESC LIMIT 1")
+        g, gp = _served()
+        row = fetch_one(conn, f"SELECT run_id FROM price_range_calibration WHERE {g} ORDER BY computed_at DESC LIMIT 1",
+                        gp)
     if not row:
         return []
     where, params = ("AND horizon_sessions = ?", (horizon,)) if horizon else ("", ())
@@ -140,10 +149,12 @@ def build_forecasts(conn: sqlite3.Connection, *, ticker: str | None = None, hori
     method = _current_method()
     latest = (fetch_one(conn, "SELECT MAX(feature_session) AS s FROM price_range_forecasts WHERE method = ?",
                         (method,)) or {}).get("s")
-    if latest is None:  # the current method has not run yet: show the newest forecasts of any method
-        method = (fetch_one(conn, "SELECT method FROM price_range_forecasts ORDER BY feature_session DESC LIMIT 1")
-                  or {}).get("method")
-        latest = (fetch_one(conn, "SELECT MAX(feature_session) AS s FROM price_range_forecasts") or {}).get("s")
+    if latest is None:  # the current method has not run yet: show the newest forecasts of any served method
+        g, gp = _served()
+        method = (fetch_one(conn, f"SELECT method FROM price_range_forecasts WHERE {g} "
+                                  "ORDER BY feature_session DESC LIMIT 1", gp) or {}).get("method")
+        latest = (fetch_one(conn, f"SELECT MAX(feature_session) AS s FROM price_range_forecasts WHERE {g}", gp)
+                  or {}).get("s")
     symbol = (ticker or "").strip().upper()
     filters, params = ["feature_session = ?", "method = ?"], [latest, method]
     if symbol:
@@ -156,10 +167,11 @@ def build_forecasts(conn: sqlite3.Connection, *, ticker: str | None = None, hori
                            f"LIMIT ? OFFSET ?", (*params, limit, offset)) or []
     history = None
     if symbol:
-        hist = fetch_all(conn, "SELECT * FROM price_range_forecasts WHERE ticker = ? "
+        g, gp = _served()
+        hist = fetch_all(conn, f"SELECT * FROM price_range_forecasts WHERE ticker = ? AND {g} "
                                + ("AND horizon_sessions = ? " if h else "")
                                + "ORDER BY feature_session DESC, horizon_sessions LIMIT 60",
-                         (symbol, h) if h else (symbol,)) or []
+                         (symbol, *gp, h) if h else (symbol, *gp)) or []
         history = [_row(r) for r in hist]
     return envelope(
         "forecasts", forecasts_contract=CONTRACT, method=METHOD_NOTE,
