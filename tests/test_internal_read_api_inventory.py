@@ -11,7 +11,7 @@ pytest.importorskip("httpx")
 
 sys.path.append(str(Path(__file__).resolve().parent))
 
-from internal_read_inventory.endpoints import ENDPOINTS, ENDPOINTS_BY_ID, REGISTERED_GET_PATHS
+from internal_read_inventory.endpoints import ENDPOINTS, ENDPOINTS_BY_ID, REGISTERED_GET_PATHS, REGISTERED_POST_PATHS
 
 _EXCLUDED_PATHS = {"/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}
 
@@ -48,3 +48,15 @@ def test_route_inventory_matches_registry(monkeypatch: pytest.MonkeyPatch) -> No
         f"missing_from_registry={sorted(missing)}; stale_registry_paths={sorted(extra)}"
     )
 
+
+
+def test_post_route_inventory_matches_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALPHA_DB_PATH", ":memory:")
+    monkeypatch.setenv("INTERNAL_READ_INSECURE", "1")
+    monkeypatch.delenv("INTERNAL_READ_KEY", raising=False)
+    try:
+        from app.internal_read_v1.app import app
+    except ImportError as exc:
+        pytest.skip(f"FastAPI app import unavailable in current environment: {exc}")
+    runtime = {path for path, ops in app.openapi().get("paths", {}).items() if "post" in ops}
+    assert runtime == REGISTERED_POST_PATHS, (sorted(runtime - REGISTERED_POST_PATHS), sorted(REGISTERED_POST_PATHS - runtime))

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -38,8 +39,10 @@ ALPHA = 0.2
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=1000)
+    ap.add_argument("--dataset", default=DATASET)
+    ap.add_argument("--out", default=str(OUT))
     a = ap.parse_args()
-    df, manifest = F.load_dataset(DATASET)
+    df, manifest = F.load_dataset(a.dataset)
     data = L.Data.from_frame(df, manifest["content_sha256"])
     test = sorted({d for _, t in L.folds(data.dates, data.holdout_start, 5) for d in t})
     dates = [d for d in data.dates if d < data.holdout_start]
@@ -97,7 +100,7 @@ def main() -> int:
                                     mkt=("mkt", "first"), vix=("vix", "first")).reset_index()
     vmed = per[per.m == "A_v2"].vix.median()
     med = per[per.m == "A_v2"].mkt.abs().median()
-    res = {"dataset": DATASET, "test_dates": int(per.d.nunique()), "portfolios_per_date": a.n, "holdout_opened": False}
+    res = {"dataset": a.dataset, "test_dates": int(per.d.nunique()), "portfolios_per_date": a.n, "holdout_opened": False}
     base = per[per.m == "A_v2"].set_index("d").score
     for m, g in per.groupby("m"):
         g = g.set_index("d")
@@ -110,7 +113,20 @@ def main() -> int:
                   "vix_low_at_forecast": float(g.inside[g.vix <= vmed].mean()), "interval_score": float(g.score.mean()),
                   "median_width": float(g.width.median()), "score_vs_A": float(diff.mean()), "t_vs_A": float(t),
                   "by_year": {y: float(x.inside.mean()) for y, x in g.groupby(g.index.str[:4])}}
-    OUT.write_text(json.dumps(res, indent=1))
+    # Fixed calibration constants for the endpoint (method C), from EVERY random portfolio realized before the
+    # locked holdout (formed at sessions <= holdout start - 5). Changed only by rerunning this check via the lab.
+    last = pos[data.holdout_start] - 5
+    cal = o[o.i <= last]
+    z10, z90 = np.quantile(cal.zc, [0.10, 0.90])
+    res["constants"] = {"method": "portfolio_range/C-market/v1", "z10": float(z10), "z90": float(z90),
+                        "portfolios": int(len(cal)), "sample_window": [cal.d.min(), cal.d.max()],
+                        "dataset": a.dataset, "dataset_hash": manifest["content_sha256"][:12],
+                        "as_of": cal.d.max(), "selected": "C chosen over A (as specified) and B after comparing "
+                        "them on the same test dates (interval score and coverage); the selection used those dates"}
+    from datetime import datetime, timezone
+
+    res["computed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    Path(a.out).write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))
     return 0
 

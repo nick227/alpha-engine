@@ -1489,6 +1489,21 @@
     "2025": 0.7648275862068966,
     "2026": 0.7726500000000002
    }
-  }
+  },
+  "constants": {
+   "method": "portfolio_range/C-market/v1",
+   "z10": -0.9133041612626271,
+   "z90": 1.1406428992411344,
+   "portfolios": 246000,
+   "sample_window": [
+    "2025-05-29",
+    "2026-05-20"
+   ],
+   "dataset": "pit_v4",
+   "dataset_hash": "02c70098414e",
+   "as_of": "2026-05-20",
+   "selected": "C chosen over A (as specified) and B after comparing them on the same test dates (interval score and coverage); the selection used those dates"
+  },
+  "computed_at": "2026-12-01T07:35:57+00:00"
  }
 }

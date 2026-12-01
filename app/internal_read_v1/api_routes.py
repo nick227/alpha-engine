@@ -797,6 +797,25 @@ def api_market_daily_bars(request: Request, ticker: str, start: str, end: str) -
             "sha256": bars_fingerprint(bars), "source": "alpha-engine price_bars (session bars)"}
 
 
+@router.post("/portfolio/risk")
+async def api_portfolio_risk(request: Request) -> dict[str, Any]:
+    """Portfolio risk for one request (contract alpha-engine-portfolio-risk/v1). Positions are never stored or
+    logged; validation errors never echo them."""
+    from app.internal_read_v1.portfolio_risk import PortfolioInputError, build_portfolio_risk, validate
+
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="body must be JSON") from None
+    if not isinstance(body, dict) or set(body) - {"positions", "session"}:
+        raise HTTPException(status_code=422, detail="body is {positions, session?}")
+    try:
+        positions, session = validate(body.get("positions"), body.get("session"))
+        return build_portfolio_risk(_svc(request).store.conn, positions, session)
+    except PortfolioInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
 @router.get("/market/research-context")
 def api_market_research_context(request: Request, ticker: str, session: str) -> dict[str, Any]:
     from datetime import date
