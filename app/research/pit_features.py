@@ -249,9 +249,11 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
     conn = sqlite3.connect(f"file:{warehouse}?mode=ro", uri=True)
     sessions = [r[0] for r in conn.execute("SELECT DISTINCT d FROM pit_bars ORDER BY d")]
     pos = {d: i for i, d in enumerate(sessions)}
+    from app.research.pit_identity import actions as _identity_actions
     from app.research.pit_identity import splits as _identity_splits
 
     identity_splits = {t: ends for t, ends in _identity_splits(conn).items()}
+    identity_actions = _identity_actions(conn)
 
     # cross-asset returns: market-wide, known at each session's close
     xa_ids = [e["id"] for e in reg["series"]["cross_asset"]["entries"]]
@@ -342,7 +344,9 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
                                        "survivorship_free": True},
         "identity_splits": {"symbols": len(identity_splits),
                             "segments": sum(len(v) for v in identity_splits.values()),
-                            "rule": "pit_identity: reused symbols split at confirmed identity changes"},
+                            "rule": "pit_identity: reused symbols split at confirmed identity changes; same-company "
+                                    "3x jumps in the universe adjusted for a matching split or broken",
+                            "actions": identity_actions},
         "adjustment_basis": "pit.db: split-adjusted, not dividend-adjusted; feature_snapshot: yfinance split+dividend",
         "knowable_rules": {"bars": "session_close", "fred": "ALFRED realtime_start, used from the next session",
                            "feature_snapshot": "close of as_of_date"},

@@ -100,3 +100,35 @@ def test_download_pace_defaults_to_the_free_plan() -> None:
     assert P.PACE_SECONDS >= 12.0                                    # 5 requests/min
     import inspect
     assert inspect.signature(P.download_days).parameters["pace"].default == P.PACE_SECONDS
+
+
+def _jump_pit(path: Path, ticker: str, at: int, factor: float) -> Path:
+    _pit(path)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE pit_bars SET o = o * ?, h = h * ?, l = l * ?, c = c * ?, vw = vw * ? WHERE ticker = ? AND d >= ?",
+                 (factor, factor, factor, factor, factor, ticker, SESSIONS[at]))
+    conn.commit()
+    conn.close()
+    return path
+
+
+@pytest.mark.parametrize("explained", [False, True])
+def test_no_universe_feature_window_spans_an_unexplained_3x_jump(tmp_path: Path, explained: bool) -> None:
+    t, at = CS[4], 150
+    pit = _jump_pit(tmp_path / "pit.db", t, at, 10.0)                 # e.g. a reverse split the bars missed
+    conn = sqlite3.connect(pit)
+    panel = F.build(top=len(CS), warehouse=pit, out=None)[["d", "ticker"]]
+    jumps = I.universe_jumps(conn, panel)
+    assert list(jumps.ticker) == [t] and jumps.iloc[0].first_new == SESSIONS[at]
+    fake = (lambda *a: [{"execution_date": SESSIONS[at], "split_from": 10, "split_to": 1}]) if explained else (lambda *a: [])
+    res = I.resolve_jumps(conn, "k", jumps, pace=0, splits_fn=fake, log=lambda m: None)
+    assert [r["action"] for r in res] == (["adjusted"] if explained else ["break"])
+    assert I.actions(conn)[0]["action"] == res[0]["action"]
+    universe = set(F.build(top=len(CS), warehouse=pit, out=None).ticker)
+    bars = I.read_bars(conn, ["c"]).sort_values(["ticker", "d"])
+    bars = bars[bars.ticker.isin(universe)]
+    step = bars.groupby("ticker").c.apply(lambda s: (s / s.shift(1)).dropna())
+    assert ((step < 3) & (step > 1 / 3)).all()                       # no in-universe series spans a 3x jump
+    if explained:
+        assert t in universe and not any(x.startswith(f"{t}@") for x in universe)   # adjusted, kept whole
+    conn.close()
