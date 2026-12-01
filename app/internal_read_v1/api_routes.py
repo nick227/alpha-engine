@@ -804,14 +804,34 @@ def api_market_research_context(request: Request, ticker: str, session: str) -> 
     from app.research_publication.live_universe import live_universe
 
     symbol = ticker.strip().upper()
-    if symbol not in live_universe():
-        raise HTTPException(status_code=404, detail="ticker not in live universe")
+    conn = _svc(request).store.conn
+    if symbol not in live_universe() and not _has_range_forecasts(conn, symbol):
+        raise HTTPException(status_code=404, detail="ticker not in the live universe or the forecast universe")
     try:
         if date.fromisoformat(session).isoformat() != session:
             raise ValueError("noncanonical session")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="session must be YYYY-MM-DD") from exc
-    return build_market_research(_svc(request).store.conn, ticker=symbol, session=session)
+    return build_market_research(conn, ticker=symbol, session=session)
+
+
+def _has_range_forecasts(conn, symbol: str) -> bool:
+    """Active-universe tickers with price_range/v2 forecasts (the ranges stage forecasts the active tier only)."""
+    import sqlite3
+
+    from app.core.active_universe import get_active_universe_tickers
+    from app.forecast.price_range import METHOD
+    from app.internal_read_v1.research_console.common import fetch_one, table_present
+
+    if not table_present(conn, "price_range_forecasts"):
+        return False
+    if not fetch_one(conn, "SELECT 1 AS x FROM price_range_forecasts WHERE ticker = ? AND method = ? LIMIT 1",
+                     (symbol, METHOD)):
+        return False
+    try:
+        return symbol in set(get_active_universe_tickers(sqlite_conn=conn))
+    except sqlite3.Error:
+        return False
 
 
 @router.get("/market/session-close")
