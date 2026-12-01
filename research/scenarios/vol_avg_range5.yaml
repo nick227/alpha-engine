@@ -1,0 +1,9 @@
+id: vol_avg_range5
+hypothesis: An equal-weight average of the four estimators is a less noisy volatility estimate than any one of them.
+family: vol_estimators
+inputs:
+- (vol_cc + vol_pk + vol_gk + vol_yz) / 4
+target: range_5s
+method: scale
+baseline: price_range_v2
+horizon: 5

@@ -152,6 +152,48 @@ def _commit() -> dict[str, Any]:
         return {"commit": None, "dirty": None}
 
 
+def ohlc_vols(conn: sqlite3.Connection, tickers: list[str], sessions: list[str]) -> dict[str, pd.DataFrame]:
+    """Daily volatility from four estimators on pit.db OHLC, each in price_range/v2's form so only the
+    estimator differs: sqrt(0.5 e63^2 + 0.5 e252^2), e252 falling back to e63 before 120 observations.
+    Sessions whose close-to-close move exceeds price_range's MAX_DAILY_MOVE are dropped (as v2 does).
+
+      vol_cc  close-to-close: std of log close returns
+      vol_pk  Parkinson: mean(ln(H/L)^2) / (4 ln 2)                          (intraday range only)
+      vol_gk  Garman-Klass: mean(0.5 ln(H/L)^2 - (2 ln 2 - 1) ln(C/O)^2)      (intraday only)
+      vol_yz  Yang-Zhang: overnight var + k open-to-close var + (1 - k) Rogers-Satchell
+    Every window ends at the row's own session: no future data."""
+    from app.forecast import price_range as PR
+
+    marks = ",".join("?" * len(tickers))
+    bars = pd.read_sql(f"SELECT d, ticker, o, h, l, c FROM pit_bars WHERE ticker IN ({marks})", conn, params=tickers)
+    P = {k: bars.pivot(index="d", columns="ticker", values=k).reindex(index=sessions, columns=tickers) for k in "ohlc"}
+    o, h, l, c = (np.log(P[k].where(P[k] > 0)) for k in "ohlc")
+    cc = c - c.shift(1)
+    bad = (np.exp(cc) - 1).abs() > PR.MAX_DAILY_MOVE
+    cc, on = cc.mask(bad), (o - c.shift(1)).mask(bad)
+    hl, co = (h - l).mask(bad), (c - o).mask(bad)
+    rs = ((h - c) * (h - o) + (l - c) * (l - o)).mask(bad)
+    ln2 = np.log(2.0)
+
+    def blend(var_fn) -> pd.DataFrame:
+        short = var_fn(PR.VOL_WINDOW, PR.VOL_MIN_OBS)
+        long = var_fn(PR.LONG_VOL_WINDOW, PR.LONG_VOL_MIN_OBS)
+        return np.sqrt(0.5 * short + 0.5 * long.where(long.notna(), short))
+
+    def yz(w: int, m: int) -> pd.DataFrame:
+        n = on.rolling(w, min_periods=m).count()
+        k = 0.34 / (1.34 + (n + 1) / (n - 1))
+        return (on.rolling(w, min_periods=m).var() + k * co.rolling(w, min_periods=m).var()
+                + (1 - k) * rs.rolling(w, min_periods=m).mean())
+
+    return {
+        "vol_cc": blend(lambda w, m: cc.rolling(w, min_periods=m).var()),
+        "vol_pk": blend(lambda w, m: (hl ** 2).rolling(w, min_periods=m).mean() / (4 * ln2)),
+        "vol_gk": blend(lambda w, m: (0.5 * hl ** 2 - (2 * ln2 - 1) * co ** 2).rolling(w, min_periods=m).mean()),
+        "vol_yz": blend(yz),
+    }
+
+
 def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations: Path | None = None,
                   snapshot: Path | None = None, out_dir: Path = DATASETS, name: str = "pit_v1",
                   registry_path: Path | None = None) -> dict[str, Any]:
@@ -194,7 +236,7 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
     rets, sig = PR.daily_vol(cm.to_numpy())
     sig_df = pd.DataFrame(sig, index=sessions, columns=tick)
     disc = pd.DataFrame(np.isnan(rets), index=sessions, columns=tick)
-    extra = {"sigma_v2": sig_df}
+    extra = {"sigma_v2": sig_df, **ohlc_vols(conn, tick, sessions)}
     for hz in HORIZONS:
         fwd = cm.shift(-hz) / cm - 1
         broken = disc.astype(int).rolling(hz).sum().shift(-hz) > 0

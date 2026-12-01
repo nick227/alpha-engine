@@ -1,0 +1,9 @@
+id: vol_yz_range5
+hypothesis: Yang-Zhang volatility (overnight + open-to-close + Rogers-Satchell) captures gaps and intraday range, so it sizes ranges better than close-to-close volatility.
+family: vol_estimators
+inputs:
+- vol_yz
+target: range_5s
+method: scale
+baseline: price_range_v2
+horizon: 5

@@ -181,3 +181,25 @@ def test_registry_lists_each_series_once_and_every_definition_exists() -> None:
         assert feat in members[fam], n
     for q, defs in reg["quantities"].items():         # a quantity group exists only where definitions differ
         assert len({d["definition"] for d in defs}) == len(defs), q
+
+
+def test_ohlc_volatility_estimators_match_closed_forms(tmp_path: Path) -> None:
+    import math as m
+
+    conn = sqlite3.connect(tmp_path / "p.db")
+    conn.execute("CREATE TABLE pit_bars (d TEXT, ticker TEXT, o REAL, h REAL, l REAL, c REAL, v REAL, vw REAL, n INTEGER)")
+    sessions = SESSIONS[:200]
+    rows = []
+    for i, d in enumerate(sessions):               # flat open/close, high/low +-1%: no close-to-close movement
+        rows.append((d, "A", 100.0, 101.0, 99.0, 100.0, 1, 1, 1))
+        rows.append((d, "B", 100.0, 100.0, 100.0, 100.0 * (1.01 if i % 2 else 1.0), 1, 1, 1))  # gaps only
+    conn.executemany("INSERT INTO pit_bars VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    v = F.ohlc_vols(conn, ["A", "B"], sessions)
+    last = sessions[-1]
+    pk = m.sqrt(m.log(101 / 99) ** 2 / (4 * m.log(2)))
+    assert v["vol_pk"].loc[last, "A"] == pytest.approx(pk) and v["vol_cc"].loc[last, "A"] == pytest.approx(0.0)
+    assert v["vol_gk"].loc[last, "A"] == pytest.approx(m.sqrt(0.5 * m.log(101 / 99) ** 2))
+    # B only moves between sessions: range estimators see nothing, close-to-close and Yang-Zhang see the gaps
+    assert v["vol_pk"].loc[last, "B"] == pytest.approx(0.0) and v["vol_cc"].loc[last, "B"] > 0.005
+    assert v["vol_yz"].loc[last, "B"] > 0.005
+    assert v["vol_cc"].loc[sessions[30], "A"] != v["vol_cc"].loc[sessions[30], "A"]   # NaN before 40 observations
