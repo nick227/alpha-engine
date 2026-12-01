@@ -78,6 +78,10 @@ def package() -> dict[str, Any]:
                                                                               "per_stock")}
                                             for h, b in rng["by"].items()},
            "price_range_variants": var}
+    for key, name in (("portfolio_range", "pit_portfolio_range.json"),
+                      ("portfolio_range_corrections", "pit_portfolio_range_corrections.json")):
+        if (base / name).exists():                       # research/experiments/portfolio_range_*.py
+            out[key] = json.loads((base / name).read_text())
     FILE.parent.mkdir(parents=True, exist_ok=True)
     FILE.write_text(json.dumps(out, indent=1, default=str))
     load.cache_clear()
