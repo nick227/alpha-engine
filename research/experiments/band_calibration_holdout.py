@@ -36,6 +36,9 @@ def _bands(o: pd.DataFrame) -> dict:
 
 
 def main() -> int:
+    import sys
+
+    dry = "--dry-run" in sys.argv          # same code on the already-seen walk-forward folds; no holdout, no ledger
     conn = L._ledger()
     if conn.execute("SELECT 1 FROM runs WHERE scenario_id = ? AND stage = 'holdout'", (SCENARIO,)).fetchone():
         raise SystemExit("already run on the holdout: this test is single-use")
@@ -43,11 +46,16 @@ def main() -> int:
     if sc.hash() != FROZEN_HASH:
         raise SystemExit(f"scenario changed since pre-declaration ({sc.hash()})")
     data = L.Data.load("pit_v4")
-    rec = L.run_scenario(sc, data, stage="holdout", conn=conn, allow_holdout=True)   # the single ledgered access
-    path = conn.execute("SELECT oof_path FROM runs WHERE run_id = ?", (rec["run_id"],)).fetchone()[0]
-    cand = pd.read_parquet(path)
     lab = L.labels(sc, data)
-    base = L._baseline_oof(data, sc.target, lab, L._fold_list(sc, data, "holdout"), sc.baseline)
+    if dry:
+        cand, _ = L.run_oof(sc, data, stage="full", lab=lab)
+        base = L._baseline_oof(data, sc.target, lab, L._fold_list(sc, data, "full"), sc.baseline)
+        rec = {"run_id": "dry-run"}
+    else:
+        rec = L.run_scenario(sc, data, stage="holdout", conn=conn, allow_holdout=True)   # the single ledgered access
+        path = conn.execute("SELECT oof_path FROM runs WHERE run_id = ?", (rec["run_id"],)).fetchone()[0]
+        cand = pd.read_parquet(path)
+        base = L._baseline_oof(data, sc.target, lab, L._fold_list(sc, data, "holdout"), sc.baseline)
     m1 = data.panel.assign(m1=(data.panel.r1 / data.panel.sigma_v2).abs())[["d", "ticker", "m1"]]
     rows = []
     for name, o in (("candidate", cand), ("v2", base)):
@@ -86,7 +94,10 @@ def main() -> int:
                        "candidate_coverage": float(((cand.ret >= cand.lo) & (cand.ret <= cand.hi)).mean()),
                        "v2_coverage": float(((base.ret >= base.lo) & (base.ret <= base.hi)).mean())},
            "verdict": "PASS" if primary and guard_ok else "FAIL"}
-    OUT.write_text(json.dumps(res, indent=1))
+    if dry:
+        res["dry_run"] = "walk-forward test folds (already seen), not the holdout"
+    else:
+        OUT.write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1, ensure_ascii=False))
     return 0
 
