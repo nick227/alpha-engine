@@ -254,6 +254,10 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
         if t in xa:
             for k in (5, 21):
                 date_cols[f"xa_{t}_r{k}"] = xa[t] / xa[t].shift(k) - 1
+    if "SPY" in xa:                                            # index realized volatility, known at the close
+        lr = np.log(xa["SPY"] / xa["SPY"].shift(1))
+        for w, m in ((21, 15), (63, 40), (252, 120)):
+            date_cols[f"mkt_rv{w}"] = lr.rolling(w, min_periods=m).std()
 
     # FRED as known at each session (vintages; next-session rule), level and 21-session change
     inputs: list[dict[str, Any]] = [{"role": "bars", "path": str(warehouse), "sha256": _sha256(warehouse)}]

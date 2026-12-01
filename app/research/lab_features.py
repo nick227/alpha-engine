@@ -11,6 +11,8 @@ with ``ast``, never ``eval``). Every function looks backwards only:
     sector_relative(x)      x minus its industry's mean on the same date (needs an `industry` column)
     days_to(calendar)       sessions until the next event of a calendar known in advance (0 on the day):
                             opex (third Friday), month_end, quarter_end
+    log(x), sqrt(x), abs(x) same-row transforms (log/sqrt of non-positive values give NaN)
+    coalesce(x, y)          x where present, else y (same row)
 
 Computed columns are cached by (dataset hash, normalized expression).
 """
@@ -96,7 +98,23 @@ def days_to(panel: pd.DataFrame, calendar: str) -> pd.Series:
     return panel["d"].map(out).astype(float)
 
 
-FUNCS: dict[str, Callable] = {"lag": lag, "change": change, "zscore": zscore, "rank_within_day": rank_within_day,
+def _log(panel: pd.DataFrame, x: pd.Series) -> pd.Series:
+    return np.log(x.where(x > 0))
+
+
+def _sqrt(panel: pd.DataFrame, x: pd.Series) -> pd.Series:
+    return np.sqrt(x.where(x >= 0))
+
+
+def _abs(panel: pd.DataFrame, x: pd.Series) -> pd.Series:
+    return x.abs()
+
+
+def coalesce(panel: pd.DataFrame, x: pd.Series, y) -> pd.Series:
+    return x.where(x.notna(), y)
+
+
+FUNCS: dict[str, Callable] = {"log": _log, "sqrt": _sqrt, "abs": _abs, "coalesce": coalesce, "lag": lag, "change": change, "zscore": zscore, "rank_within_day": rank_within_day,
                               "sector_relative": sector_relative, "days_to": days_to}
 _OPS = {ast.Add: np.add, ast.Sub: np.subtract, ast.Mult: np.multiply, ast.Div: np.divide}
 

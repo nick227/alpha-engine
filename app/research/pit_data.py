@@ -6,6 +6,7 @@ Ticker reference data (type, active/delisted) classifies common stocks. Stored i
 (`~/alpha-research/warehouse/pit.db`), never production. Resumable; paced to the plan's 5 requests/min.
 
     python -m app.research.pit_data download --start 2024-12-02 --end 2026-11-27
+    python -m app.research.pit_data probe --day 2022-06-15 --tickers SIVB,FRC,BBBY
     python -m app.research.pit_data status
 """
 from __future__ import annotations
@@ -99,7 +100,8 @@ def download_tickers(conn: sqlite3.Connection, key: str, log=print) -> int:
     return n
 
 
-def download_days(conn: sqlite3.Connection, key: str, start: date, end: date, log=print) -> int:
+def download_days(conn: sqlite3.Connection, key: str, start: date, end: date, log=print,
+                  pace: float = PACE_SECONDS) -> int:
     have = {r[0] for r in conn.execute("SELECT d FROM pit_days WHERE status IN ('ok', 'holiday')")}
     d, done = end, 0
     days = []
@@ -118,8 +120,19 @@ def download_days(conn: sqlite3.Connection, key: str, start: date, end: date, lo
                          (d.isoformat(), len(rows), datetime.now(timezone.utc).isoformat(), "ok" if rows else "holiday"))
         done += 1
         log(f"{d}: {len(rows)} bars ({done}/{len(days)})")
-        time.sleep(PACE_SECONDS)
+        time.sleep(pace)
     return done
+
+
+def probe(key: str, day: str, tickers: list[str]) -> dict[str, Any]:
+    """Entitlement and survivorship check: is `day` reachable on this key, and do `tickers` (names that later
+    delisted) appear in that day's grouped bars? Stores nothing."""
+    try:
+        page = _get(f"{BASE}/v2/aggs/grouped/locale/us/market/stocks/{day}?adjusted=true", key, retries=1)
+    except RuntimeError as exc:
+        return {"day": day, "authorized": False, "error": str(exc)[:200]}
+    got = {r["T"]: r.get("c") for r in page.get("results") or []}
+    return {"day": day, "authorized": True, "bars": len(got), "present": {t: got.get(t) for t in tickers}}
 
 
 def status(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -135,6 +148,10 @@ def main() -> int:
     dl.add_argument("--start", required=True)
     dl.add_argument("--end", required=True)
     dl.add_argument("--skip-tickers", action="store_true")
+    dl.add_argument("--pace", type=float, default=PACE_SECONDS, help="seconds between requests (paid plans: ~0.2)")
+    pr = sub.add_parser("probe")
+    pr.add_argument("--day", required=True)
+    pr.add_argument("--tickers", default="SIVB,FRC,BBBY")
     sub.add_parser("status")
     a = ap.parse_args()
     conn = connect()
@@ -143,7 +160,10 @@ def main() -> int:
         log = lambda m: print(m, flush=True)  # noqa: E731
         if not a.skip_tickers:
             download_tickers(conn, key, log)
-        download_days(conn, key, date.fromisoformat(a.start), date.fromisoformat(a.end), log)
+        download_days(conn, key, date.fromisoformat(a.start), date.fromisoformat(a.end), log, pace=a.pace)
+    elif a.cmd == "probe":
+        print(json.dumps(probe(_key(), a.day, a.tickers.split(","))))
+        return 0
     print(json.dumps(status(conn)))
     return 0
 
