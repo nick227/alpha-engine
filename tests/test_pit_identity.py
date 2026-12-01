@@ -113,22 +113,38 @@ def _jump_pit(path: Path, ticker: str, at: int, factor: float) -> Path:
 
 
 @pytest.mark.parametrize("explained", [False, True])
-def test_no_universe_feature_window_spans_an_unexplained_3x_jump(tmp_path: Path, explained: bool) -> None:
+def test_no_universe_price_ratio_feature_spans_an_unexplained_3x_jump(tmp_path: Path, explained: bool) -> None:
     t, at = CS[4], 150
-    pit = _jump_pit(tmp_path / "pit.db", t, at, 10.0)                 # e.g. a reverse split the bars missed
+    pit = _jump_pit(tmp_path / "pit.db", t, at, 10.0)                 # a missed reverse split, or a real event
     conn = sqlite3.connect(pit)
     panel = F.build(top=len(CS), warehouse=pit, out=None)[["d", "ticker"]]
     jumps = I.universe_jumps(conn, panel)
     assert list(jumps.ticker) == [t] and jumps.iloc[0].first_new == SESSIONS[at]
     fake = (lambda *a: [{"execution_date": SESSIONS[at], "split_from": 10, "split_to": 1}]) if explained else (lambda *a: [])
     res = I.resolve_jumps(conn, "k", jumps, pace=0, splits_fn=fake, log=lambda m: None)
-    assert [r["action"] for r in res] == (["adjusted"] if explained else ["break"])
+    assert [r["action"] for r in res] == (["adjusted"] if explained else ["mask"])
     assert I.actions(conn)[0]["action"] == res[0]["action"]
-    universe = set(F.build(top=len(CS), warehouse=pit, out=None).ticker)
-    bars = I.read_bars(conn, ["c"]).sort_values(["ticker", "d"])
-    bars = bars[bars.ticker.isin(universe)]
-    step = bars.groupby("ticker").c.apply(lambda s: (s / s.shift(1)).dropna())
-    assert ((step < 3) & (step > 1 / 3)).all()                       # no in-universe series spans a 3x jump
-    if explained:
-        assert t in universe and not any(x.startswith(f"{t}@") for x in universe)   # adjusted, kept whole
+    assert I.splits(conn) == {}                                       # no break either way
     conn.close()
+
+    after = F.build(top=len(CS), warehouse=pit, out=None)
+    stock = after[after.ticker == t].set_index("d")
+    assert not any(x.startswith(f"{t}@") for x in after.ticker.unique())
+    assert stock.index.min() < SESSIONS[at] < stock.index.max()       # one continuous series, still in the universe
+    assert len(stock) == len(panel[panel.ticker == t])                # every universe day is kept
+    pos = {d: k for k, d in enumerate(SESSIONS)}
+    for name, (a, b) in F.MASK_SPANS.items():
+        if stock[name].isna().all():                                  # mom_12_1 needs 252 sessions; fixture has 230
+            continue
+        spans = stock.index.map(pos).to_series(index=stock.index).between(at + a, at + b)
+        if explained:                                                 # adjusted: continuous prices, nothing masked
+            assert stock.loc[spans, name].notna().any() or not spans.any(), name
+        else:
+            assert stock.loc[spans, name].isna().all(), name
+            assert stock.loc[~spans, name].notna().sum() > 0, name
+    ratio = (stock.close / stock.close.shift(1)).dropna()
+    if explained:
+        assert ((ratio < 3) & (ratio > 1 / 3)).all()
+    else:
+        assert stock.loc[SESSIONS[at - 5]:SESSIONS[at - 1], "y5"].isna().all()  # labels over the jump: masked
+        assert stock.vol21.max() < 0.1                                # volatility ignores the jump

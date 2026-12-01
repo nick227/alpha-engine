@@ -15,7 +15,7 @@ data) -> split when the candidate is `delisted` or `gap` (conservative: a wrong 
 a wrong join corrupts every feature that spans it); a `jump` alone is kept.
 
     python -m app.research.pit_identity detect                # list candidates (no network)
-    python -m app.research.pit_identity confirm [--pace 12.5] # reference lookups; writes pit_identity_breaks
+    python -m app.research.pit_identity confirm [--pace 12.5] # reference lookups for universe symbols; writes pit_identity_breaks
     python -m app.research.pit_identity jumps [--top 1000]   # same-company 3x jumps touching the universe
     python -m app.research.pit_identity report
 
@@ -23,8 +23,10 @@ Same-company jumps (`jumps`, after `confirm`): a 3x one-day move on a symbol tha
 within LOOKBACK sessions after it (so it would sit inside some feature window) is looked up in Polygon's splits
 reference. A split within a few days whose ratio matches the move (within 25%) means the bars missed the
 adjustment: earlier prices are multiplied by split_from / split_to (volume divided) via `pit_adjustments`.
-Anything else (bad print, spin-off, restructuring, or a genuine extreme move) becomes a `break`: the series is
-split at the jump like a reused symbol, so no feature window spans it. Labels over +-50% are masked anyway.
+Anything else (bad print, spin-off, restructuring, or a genuine extreme move) becomes a `mask`: the stock stays
+one continuous series and stays in the universe, and only the price-ratio features whose window spans the jump
+are set to missing (pit_features.MASK_SPANS). Volatility features already drop daily moves over 50%, and labels
+spanning such a move are masked. Breaks are reserved for confirmed reused symbols.
 """
 from __future__ import annotations
 
@@ -97,9 +99,14 @@ def decide(cands: str, old: dict[str, Any] | None, new: dict[str, Any] | None) -
     return "same"
 
 
-def confirm(conn: sqlite3.Connection, key: str, *, pace: float = 12.5, log=print) -> dict[str, int]:
+def confirm(conn: sqlite3.Connection, key: str, *, pace: float = 12.5, log=print,
+            universe: set[str] | None = None) -> dict[str, int]:
+    """Reference lookups for candidates; with `universe` (symbols ever in the research universe), only those:
+    a reused symbol that never enters the universe cannot affect any dataset row."""
     conn.executescript(DDL)
     cands = detect(conn)
+    if universe is not None:
+        cands = cands[cands.ticker.isin({base(t) for t in universe})]
     done = {(t, d) for t, d in conn.execute("SELECT ticker, last_old FROM pit_identity_breaks")}
     counts: dict[str, int] = {}
     todo = [r for r in cands.itertuples(index=False) if (r.ticker, r.last_old) not in done]
@@ -123,7 +130,7 @@ def splits(conn: sqlite3.Connection) -> dict[str, list[str]]:
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'pit_identity_breaks'").fetchone():
         return {}
     out: dict[str, list[str]] = {}
-    for t, d in conn.execute("SELECT ticker, last_old FROM pit_identity_breaks WHERE decision IN ('split', 'break') "
+    for t, d in conn.execute("SELECT ticker, last_old FROM pit_identity_breaks WHERE decision = 'split' "
                              "ORDER BY ticker, last_old"):
         out.setdefault(t, []).append(d)
     return out
@@ -142,7 +149,7 @@ def universe_jumps(conn: sqlite3.Connection, panel: pd.DataFrame) -> pd.DataFram
     cands = cands[cands.reasons.str.contains("jump")]
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'pit_identity_breaks'").fetchone():
         decided = {(t, d) for t, d in conn.execute(
-            "SELECT ticker, last_old FROM pit_identity_breaks WHERE decision IN ('split', 'break', 'adjusted')")}
+            "SELECT ticker, last_old FROM pit_identity_breaks WHERE decision IN ('split', 'mask', 'adjusted')")}
         cands = cands[[(t, d) not in decided for t, d in zip(cands.ticker, cands.last_old)]]
     sessions = pd.Index([r[0] for r in conn.execute("SELECT DISTINCT d FROM pit_bars ORDER BY d")])
     member = panel.assign(si=sessions.get_indexer(panel.d), base=panel.ticker.map(base)) \
@@ -187,7 +194,7 @@ def resolve_jumps(conn: sqlite3.Connection, key: str, jumps: pd.DataFrame, *, pa
                              (r.ticker, r.first_new, f, f"polygon split {match[0].get('execution_date')}", now))
                 action = "adjusted"
             else:
-                action = "break"
+                action = "mask"
             conn.execute("INSERT OR REPLACE INTO pit_identity_breaks VALUES (?,?,?,?,?,?,?,?,?,?)",
                          (r.ticker, r.last_old, r.first_new, r.reasons, None, None, None, None, action, now))
         rec = {"ticker": r.ticker, "last_old": r.last_old, "first_new": r.first_new, "ratio": round(float(ratio), 4),
@@ -203,7 +210,18 @@ def actions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         return []
     return [dict(zip(("ticker", "last_old", "first_new", "reasons", "action"), r)) for r in conn.execute(
         "SELECT ticker, last_old, first_new, reasons, decision FROM pit_identity_breaks "
-        "WHERE decision IN ('split', 'break', 'adjusted') ORDER BY ticker, last_old")]
+        "WHERE decision IN ('split', 'mask', 'adjusted') ORDER BY ticker, last_old")]
+
+
+def masks(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """(identity, first session after the jump) for unexplained same-company jumps."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'pit_identity_breaks'").fetchone():
+        return []
+    rows = conn.execute("SELECT ticker, first_new FROM pit_identity_breaks WHERE decision = 'mask'").fetchall()
+    if not rows:
+        return []
+    ids = identity(pd.Series([t for t, _ in rows]), pd.Series([d for _, d in rows]), splits(conn))
+    return [(i, d) for i, (_, d) in zip(ids, rows)]
 
 
 def identity(ticker: pd.Series, d: pd.Series, cuts: dict[str, list[str]]) -> pd.Series:
@@ -275,7 +293,10 @@ def main() -> int:
         print(c.reasons.value_counts().to_string())
         print(c.head(40).to_string())
     elif a.cmd == "confirm":
-        print(json.dumps(confirm(conn, P._key(), pace=a.pace, log=lambda m: print(m, flush=True))))
+        from app.research import pit_features as F
+
+        uni = set(F.build(top=a.top, warehouse=P.WAREHOUSE, out=None).ticker)
+        print(json.dumps(confirm(conn, P._key(), pace=a.pace, log=lambda m: print(m, flush=True), universe=uni)))
     elif a.cmd == "jumps":
         from app.research import pit_features as F
 
@@ -284,7 +305,7 @@ def main() -> int:
         print(json.dumps({"universe_jumps": int(len(j)), "symbols": int(j.ticker.nunique())}), flush=True)
         res = resolve_jumps(conn, P._key(), j, pace=a.pace, log=lambda m: print(m, flush=True))
         print(json.dumps({"adjusted": sum(r["action"] == "adjusted" for r in res),
-                          "break": sum(r["action"] == "break" for r in res)}))
+                          "mask": sum(r["action"] == "mask" for r in res)}))
     else:
         print(json.dumps(report(conn), indent=1, default=str))
     return 0

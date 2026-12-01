@@ -32,6 +32,12 @@ from app.research.pit_data import WAREHOUSE
 OUT = WAREHOUSE.parent / "pit_panel.pkl"
 HORIZONS = (5, 21)
 MAX_MOVE = 0.50
+# Price-ratio features whose window spans an unexplained same-company 3x jump (pit_identity `mask`) are set to
+# missing for sessions s in [j + start, j + end] (j = first session after the jump). Volatility features drop
+# daily moves over MAX_MOVE already; labels spanning such a move are masked below.
+MASK_SPANS = {"r1": (0, 0), "r5": (0, 4), "r21": (0, 20), "r63": (0, 62), "r126": (0, 125),
+              "mom_12_1": (21, 251), "dist_high126": (0, 124), "gap21": (0, 20), "z20": (0, 19),
+              "rsi14": (0, 62)}       # rsi14: exponential smoothing (alpha 1/14) keeps < 1% of the jump after 63
 FEATURES = ["r1", "r5", "r21", "r63", "r126", "mom_12_1", "vol21", "vol63", "beta63", "idio63", "max21",
             "log_dv", "dv_trend", "gap21", "range21", "dist_high126", "rsi14", "z20"]
 
@@ -85,6 +91,15 @@ def build(top: int = 1000, *, warehouse: Path = WAREHOUSE, out: Path | None = OU
     dn = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     feats["rsi14"] = 100 - 100 / (1 + up / dn)
     feats["z20"] = (c - c.rolling(20).mean()) / c.rolling(20).std()
+
+    from app.research.pit_identity import masks as _jump_masks
+
+    for ident, first_new in _jump_masks(conn):
+        if ident not in c or first_new not in c.index:
+            continue
+        j = c.index.get_loc(first_new)
+        for name, (a, b) in MASK_SPANS.items():
+            feats[name].iloc[j + a:j + b + 1, feats[name].columns.get_loc(ident)] = np.nan
 
     labels = {}
     for hz in HORIZONS:
