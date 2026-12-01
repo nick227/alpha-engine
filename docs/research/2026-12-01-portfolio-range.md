@@ -4,7 +4,7 @@
 
 ## How C was chosen
 
-**C was selected after comparing two candidates (A and B) on the same test dates.** C-sym, its symmetric form, was then added at your request to remove drift. All comparisons used the dates they were scored on, so 77.9% is the selected method's result, not an independent hold-out estimate. The locked last 6 months of the panel were not opened for this check and remain available for one.
+**C was selected after comparing two candidates (A and B) on the same test dates.** C-sym, its symmetric form, was then added in review to remove drift. All comparisons used the dates they were scored on, so 77.9% is the selected method's result, not an independent hold-out estimate. The locked last 6 months of the panel were not opened for this check and remain available for one.
 
 | Method | Portfolio volatility | Calibration | Coverage | VIX high / low | Big-move weeks (hindsight) | Interval score vs A |
 |---|---|---|---|---|---|---|
