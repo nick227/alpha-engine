@@ -171,10 +171,11 @@ class Data:
     holdout_start: str
 
     @classmethod
-    def from_frame(cls, df: pd.DataFrame, dataset_hash: str, *, cache_dir: Path | None = None) -> "Data":
+    def from_frame(cls, df: pd.DataFrame, dataset_hash: str, *, cache_dir: Path | None = None,
+                   holdout_months: int = HOLDOUT_MONTHS) -> "Data":
         panel = df.sort_values(["d", "ticker"]).reset_index(drop=True)
         dates = sorted(panel.d.unique())
-        cutoff = (pd.Timestamp(dates[-1]) - pd.DateOffset(months=HOLDOUT_MONTHS)).date().isoformat()
+        cutoff = (pd.Timestamp(dates[-1]) - pd.DateOffset(months=holdout_months)).date().isoformat()
         holdout_start = next(d for d in dates if d > cutoff)
         return cls(panel, dataset_hash, Evaluator(panel, dataset_hash=dataset_hash, cache_dir=cache_dir), dates,
                    holdout_start)
@@ -184,7 +185,8 @@ class Data:
         from app.research.pit_features import load_dataset
 
         df, manifest = load_dataset(name)
-        return cls.from_frame(df, manifest["content_sha256"], cache_dir=CACHE_DIR)
+        return cls.from_frame(df, manifest["content_sha256"], cache_dir=CACHE_DIR,
+                              holdout_months=int(manifest.get("holdout_months", HOLDOUT_MONTHS)))
 
 
 def folds(dates: list[str], holdout_start: str, h: int, *, holdout: bool = False) -> list[tuple[list[str], list[str]]]:

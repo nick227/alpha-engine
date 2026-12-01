@@ -204,3 +204,13 @@ def test_sector_relative_uses_the_industry_column_on_the_same_date() -> None:
                       "industry": ["x", "x", "y", None, "x", "x"], "v": [1.0, 3.0, 5.0, 7.0, 10.0, 30.0]})
     out = LF.Evaluator(p)("sector_relative(v)").tolist()
     assert out == [-1.0, 1.0, 0.0, 0.0, -10.0, 10.0]    # unknown industry is its own group
+
+
+def test_a_dataset_can_set_its_own_holdout_length() -> None:
+    dates = [d.date().isoformat() for d in pd.bdate_range("2019-01-01", "2026-11-30")]
+    panel = pd.DataFrame({"d": dates, "ticker": "A", "x": 1.0})
+    six = L.Data.from_frame(panel, "h1")
+    three_years = L.Data.from_frame(panel, "h2", holdout_months=36)
+    assert six.holdout_start > "2026-05-29" and "2023-11-30" < three_years.holdout_start <= "2023-12-04"
+    test_dates = [d for _, t in L.folds(three_years.dates, three_years.holdout_start, 5) for d in t]
+    assert max(test_dates) < three_years.holdout_start                  # no fold reaches the 3-year vault
