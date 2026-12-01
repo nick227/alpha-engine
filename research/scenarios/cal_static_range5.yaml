@@ -1,0 +1,11 @@
+id: cal_static_range5
+hypothesis: 'Sanity check: the sequential calibrator in static mode reproduces price_range/v2 exactly.'
+family: calibration
+inputs:
+- sigma_v2
+target: range_5s
+method: scale
+baseline: price_range_v2
+horizon: 5
+params:
+  calibration: static

@@ -1,0 +1,13 @@
+id: cal_rolling_range5
+hypothesis: Quantiles re-estimated each session from the last 63 sessions of matured outcomes track drift that the fixed training
+  quantiles miss.
+family: calibration
+inputs:
+- sigma_v2
+target: range_5s
+method: scale
+baseline: price_range_v2
+horizon: 5
+params:
+  calibration: rolling
+  window: 63
