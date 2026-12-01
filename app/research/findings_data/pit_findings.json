@@ -1392,5 +1392,103 @@
     "vs_v1_t": 0.2646381831048999
    }
   }
+ },
+ "portfolio_range": {
+  "check": "portfolio_range/v1",
+  "dataset": "pit_v4",
+  "dataset_hash": "02c70098414e",
+  "computed_at": "2026-12-01T07:06:27+00:00",
+  "method": "app.portfolio.risk: v2 sigma x Ledoit-Wolf correlation (63 sessions), v2 pooled z10/z90, 5 sessions",
+  "portfolios_per_date": 1000,
+  "dates": 187,
+  "portfolios": 187000,
+  "test_window": [
+   "2025-08-28",
+   "2026-05-27"
+  ],
+  "holdout_opened": false,
+  "coverage80": 0.7090748663101605,
+  "coverage80_ci95": [
+   0.6854917112299466,
+   0.7314858288770052
+  ],
+  "below": 0.13067914438502673,
+  "above": 0.16024598930481285,
+  "calm_windows": {
+   "coverage80": 0.8145212765957449,
+   "dates": 94
+  },
+  "big_move_windows": {
+   "coverage80": 0.6024946236559139,
+   "dates": 93
+  },
+  "by_year": {
+   "2025": 0.724103448275862,
+   "2026": 0.696
+  },
+  "by_size": {
+   "5-8": 0.7144502865244875,
+   "9-12": 0.7091401390413465,
+   "13-15": 0.7018462926991975
+  },
+  "worst_dates": {
+   "2025-11-20": 0.035,
+   "2025-11-12": 0.239,
+   "2025-11-13": 0.265,
+   "2025-11-19": 0.311,
+   "2025-10-03": 0.313
+  },
+  "single_stock_reference_coverage80": 0.761139357904948
+ },
+ "portfolio_range_corrections": {
+  "dataset": "pit_v4",
+  "test_dates": 187,
+  "portfolios_per_date": 1000,
+  "holdout_opened": false,
+  "A_v2": {
+   "coverage80": 0.7070695187165776,
+   "calm": 0.8133404255319149,
+   "big_move": 0.5996559139784946,
+   "vix_high_at_forecast": 0.6771612903225808,
+   "vix_low_at_forecast": 0.7366595744680854,
+   "interval_score": 0.11938810986110526,
+   "median_width": 0.06034712696749396,
+   "score_vs_A": 0.0,
+   "t_vs_A": NaN,
+   "by_year": {
+    "2025": 0.7231149425287355,
+    "2026": 0.6931100000000002
+   }
+  },
+  "B_pooled": {
+   "coverage80": 0.7108823529411765,
+   "calm": 0.8083085106382977,
+   "big_move": 0.6124086021505376,
+   "vix_high_at_forecast": 0.6940215053763442,
+   "vix_low_at_forecast": 0.7275638297872341,
+   "interval_score": 0.11934097783031941,
+   "median_width": 0.06300288117378455,
+   "score_vs_A": -4.7132030785846923e-05,
+   "t_vs_A": -0.12375475707474111,
+   "by_year": {
+    "2025": 0.6994367816091954,
+    "2026": 0.72084
+   }
+  },
+  "C_market": {
+   "coverage80": 0.7690106951871658,
+   "calm": 0.8526914893617021,
+   "big_move": 0.6844301075268817,
+   "vix_high_at_forecast": 0.7776236559139785,
+   "vix_low_at_forecast": 0.7604893617021277,
+   "interval_score": 0.1179269991200556,
+   "median_width": 0.07048799869457911,
+   "score_vs_A": -0.0014611107410496505,
+   "t_vs_A": -1.3251779982778613,
+   "by_year": {
+    "2025": 0.7648275862068966,
+    "2026": 0.7726500000000002
+   }
+  }
  }
 }
