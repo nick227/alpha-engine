@@ -1,0 +1,11 @@
+id: mkt_twopart_scale_range5
+hypothesis: A two-part daily volatility, market part = beta x VIX-implied index vol and stock part = 63-session residual vol, tracks the market's
+  state that v2's own-history sigma misses.
+family: market_vol_scale
+inputs:
+- sqrt(coalesce(beta63, 1) * coalesce(beta63, 1) * (mac_VIXCLS / 1587.45) * (mac_VIXCLS / 1587.45) + coalesce(idio63, sigma_v2) * coalesce(idio63,
+  sigma_v2))
+target: range_5s
+method: scale
+baseline: price_range_v2
+horizon: 5

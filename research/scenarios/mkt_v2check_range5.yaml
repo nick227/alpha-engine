@@ -1,0 +1,10 @@
+id: mkt_v2check_range5
+hypothesis: 'Sanity check: v2''s own sigma as the scale reproduces the baseline on the longer dataset (and stores its out-of-fold intervals for
+  the breakdown).'
+family: market_vol_scale
+inputs:
+- sigma_v2
+target: range_5s
+method: scale
+baseline: price_range_v2
+horizon: 5

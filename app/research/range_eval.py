@@ -21,6 +21,7 @@ import pandas as pd
 from app.forecast import price_range as P
 from app.research.pit_data import WAREHOUSE
 from app.research.pit_features import OUT as PANEL
+from app.research.pit_identity import read_bars
 
 RESULTS = PANEL.parent / "pit_range_results.json"
 
@@ -29,7 +30,7 @@ def run() -> dict:
     conn = sqlite3.connect(f"file:{WAREHOUSE}?mode=ro", uri=True)
     panel = pd.read_pickle(PANEL)[["d", "ticker", "vol63", "close", "log_dv"]]
     univ = set(panel.ticker) | {"SPY"}
-    bars = pd.read_sql("SELECT d, ticker, c FROM pit_bars", conn)
+    bars = read_bars(conn, ["c"])  # reused symbols split by company
     closes = bars[bars.ticker.isin(univ)].pivot(index="d", columns="ticker", values="c").sort_index()
     dates, tickers = list(closes.index), list(closes.columns)
     m = closes.values

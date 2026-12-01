@@ -32,14 +32,22 @@ from app.research.pit_data import WAREHOUSE
 OUT = WAREHOUSE.parent / "pit_panel.pkl"
 HORIZONS = (5, 21)
 MAX_MOVE = 0.50
+# Price-ratio features whose window spans an unexplained same-company 3x jump (pit_identity `mask`) are set to
+# missing for sessions s in [j + start, j + end] (j = first session after the jump). Volatility features drop
+# daily moves over MAX_MOVE already; labels spanning such a move are masked below.
+MASK_SPANS = {"r1": (0, 0), "r5": (0, 4), "r21": (0, 20), "r63": (0, 62), "r126": (0, 125),
+              "mom_12_1": (21, 251), "dist_high126": (0, 124), "gap21": (0, 20), "z20": (0, 19),
+              "rsi14": (0, 62)}       # rsi14: exponential smoothing (alpha 1/14) keeps < 1% of the jump after 63
 FEATURES = ["r1", "r5", "r21", "r63", "r126", "mom_12_1", "vol21", "vol63", "beta63", "idio63", "max21",
             "log_dv", "dv_trend", "gap21", "range21", "dist_high126", "rsi14", "z20"]
 
 
 def load_panels(conn: sqlite3.Connection) -> dict[str, pd.DataFrame]:
     cs = {r[0] for r in conn.execute("SELECT DISTINCT ticker FROM pit_tickers WHERE type = 'CS'")}
-    bars = pd.read_sql("SELECT d, ticker, o, h, l, c, v FROM pit_bars", conn)
-    keep = bars[bars.ticker.isin(cs | {"SPY"})]
+    from app.research.pit_identity import base, read_bars
+
+    bars = read_bars(conn, ["o", "h", "l", "c", "v"])          # reused symbols split by company (pit_identity)
+    keep = bars[bars.ticker.map(base).isin(cs | {"SPY"})]
     panels = {k: keep.pivot(index="d", columns="ticker", values=k).sort_index() for k in ("o", "h", "l", "c", "v")}
     return panels
 
@@ -84,6 +92,15 @@ def build(top: int = 1000, *, warehouse: Path = WAREHOUSE, out: Path | None = OU
     feats["rsi14"] = 100 - 100 / (1 + up / dn)
     feats["z20"] = (c - c.rolling(20).mean()) / c.rolling(20).std()
 
+    from app.research.pit_identity import masks as _jump_masks
+
+    for ident, first_new in _jump_masks(conn):
+        if ident not in c or first_new not in c.index:
+            continue
+        j = c.index.get_loc(first_new)
+        for name, (a, b) in MASK_SPANS.items():
+            feats[name].iloc[j + a:j + b + 1, feats[name].columns.get_loc(ident)] = np.nan
+
     labels = {}
     for hz in HORIZONS:
         fwd = c.shift(-hz) / c - 1
@@ -114,8 +131,9 @@ KEYS = ["d", "ticker"]
 
 
 def _closes(conn: sqlite3.Connection, tickers: list[str]) -> pd.DataFrame:
-    marks = ",".join("?" * len(tickers))
-    bars = pd.read_sql(f"SELECT d, ticker, c FROM pit_bars WHERE ticker IN ({marks})", conn, params=tickers)
+    from app.research.pit_identity import read_bars
+
+    bars = read_bars(conn, ["c"], tickers)
     return bars.pivot(index="d", columns="ticker", values="c").sort_index()
 
 
@@ -164,8 +182,9 @@ def ohlc_vols(conn: sqlite3.Connection, tickers: list[str], sessions: list[str])
     Every window ends at the row's own session: no future data."""
     from app.forecast import price_range as PR
 
-    marks = ",".join("?" * len(tickers))
-    bars = pd.read_sql(f"SELECT d, ticker, o, h, l, c FROM pit_bars WHERE ticker IN ({marks})", conn, params=tickers)
+    from app.research.pit_identity import read_bars
+
+    bars = read_bars(conn, ["o", "h", "l", "c"], tickers)
     P = {k: bars.pivot(index="d", columns="ticker", values=k).reindex(index=sessions, columns=tickers) for k in "ohlc"}
     o, h, l, c = (np.log(P[k].where(P[k] > 0)) for k in "ohlc")
     cc = c - c.shift(1)
@@ -245,6 +264,11 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
     conn = sqlite3.connect(f"file:{warehouse}?mode=ro", uri=True)
     sessions = [r[0] for r in conn.execute("SELECT DISTINCT d FROM pit_bars ORDER BY d")]
     pos = {d: i for i, d in enumerate(sessions)}
+    from app.research.pit_identity import actions as _identity_actions
+    from app.research.pit_identity import splits as _identity_splits
+
+    identity_splits = {t: ends for t, ends in _identity_splits(conn).items()}
+    identity_actions = _identity_actions(conn)
 
     # cross-asset returns: market-wide, known at each session's close
     xa_ids = [e["id"] for e in reg["series"]["cross_asset"]["entries"]]
@@ -254,6 +278,10 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
         if t in xa:
             for k in (5, 21):
                 date_cols[f"xa_{t}_r{k}"] = xa[t] / xa[t].shift(k) - 1
+    if "SPY" in xa:                                            # index realized volatility, known at the close
+        lr = np.log(xa["SPY"] / xa["SPY"].shift(1))
+        for w, m in ((21, 15), (63, 40), (252, 120)):
+            date_cols[f"mkt_rv{w}"] = lr.rolling(w, min_periods=m).std()
 
     # FRED as known at each session (vintages; next-session rule), level and 21-session change
     inputs: list[dict[str, Any]] = [{"role": "bars", "path": str(warehouse), "sha256": _sha256(warehouse)}]
@@ -329,6 +357,11 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
         "code": _commit(), "registry": {"path": str(reg_path), "sha256": _sha256(reg_path), "version": reg.get("version")},
         "inputs": inputs, "universe": {"top_by_median_dollar_volume": top, "min_close": 5, "min_history_sessions": 60,
                                        "survivorship_free": True},
+        "identity_splits": {"symbols": len(identity_splits),
+                            "segments": sum(len(v) for v in identity_splits.values()),
+                            "rule": "pit_identity: reused symbols split at confirmed identity changes; same-company "
+                                    "3x jumps in the universe adjusted for a matching split or broken",
+                            "actions": identity_actions},
         "adjustment_basis": "pit.db: split-adjusted, not dividend-adjusted; feature_snapshot: yfinance split+dividend",
         "knowable_rules": {"bars": "session_close", "fred": "ALFRED realtime_start, used from the next session",
                            "feature_snapshot": "close of as_of_date"},

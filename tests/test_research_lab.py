@@ -61,7 +61,7 @@ def test_feature_functions_look_backwards_only() -> None:
     p2 = _frame(_closes(shock_after=cut))
     ev2 = LF.Evaluator(p2)
     for expr in ("lag(r1, 3)", "change(close, 5)", "zscore(r1, 20)", "rank_within_day(zscore(r5, 60))",
-                 "vol21 - lag(vol21, 1)", "days_to('opex')"):
+                 "vol21 - lag(vol21, 1)", "days_to('opex')", "sqrt(coalesce(vol21, 0.01) * log(abs(r1) + 1))"):
         a, b = ev(expr)[p.d <= cut], ev2(expr)[p2.d <= cut]
         pd.testing.assert_series_equal(a.reset_index(drop=True), b.reset_index(drop=True), check_names=False)
 
@@ -81,6 +81,11 @@ def test_feature_values_and_safety() -> None:
     with pytest.raises(LF.ExpressionError, match="industry"):
         ev("sector_relative(x)")
     assert LF.columns_used("rank_within_day(zscore(r5, 60)) - vol21") == {"r5", "vol21"}
+    q = pd.DataFrame({"d": ["2026-01-05"] * 3, "ticker": ["A", "B", "C"], "x": [4.0, -1.0, np.nan]})
+    ev = LF.Evaluator(q)
+    assert ev("sqrt(x)").tolist()[0] == 2.0 and np.isnan(ev("sqrt(x)")[1])          # no complex / negative roots
+    assert np.isnan(ev("log(x)")[1]) and ev("abs(x)").tolist()[:2] == [4.0, 1.0]
+    assert ev("coalesce(x, 7)").tolist() == [4.0, -1.0, 7.0]
 
 
 def test_expression_cache_is_keyed_by_dataset_and_expression(tmp_path: Path) -> None:

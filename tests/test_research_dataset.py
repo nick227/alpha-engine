@@ -127,6 +127,7 @@ def test_nothing_after_the_cut_changes_any_feature_on_or_before_it(tmp_path: Pat
     a = base[base.d <= cut].set_index(F.KEYS).sort_index()
     b = shocked[shocked.d <= cut].set_index(F.KEYS).sort_index()
     assert a.index.equals(b.index)                   # same point-in-time universe
+    assert {"mkt_rv21", "mkt_rv63", "mkt_rv252"} <= set(m["features"])        # index realized vol: covered too
     pd.testing.assert_frame_equal(a[m["features"]], b[m["features"]])
     # labels look forward by design; they are unchanged only where the whole window ends by the cut
     pos = {d: i for i, d in enumerate(SESSIONS)}
