@@ -1,0 +1,13 @@
+id: cal_running_range21
+hypothesis: Scaling the fixed interval by a running (10-session half-life) estimate of the width each recent session needed
+  restores 80% coverage when volatility regimes shift.
+family: calibration
+inputs:
+- sigma_v2
+target: range_21s
+method: scale
+baseline: price_range_v2
+horizon: 21
+params:
+  calibration: running
+  halflife: 10

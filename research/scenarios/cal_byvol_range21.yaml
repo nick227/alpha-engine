@@ -1,0 +1,11 @@
+id: cal_byvol_range21
+hypothesis: Separate quantiles per volatility quintile fix v2's under-coverage of the calmest stocks.
+family: calibration
+inputs:
+- sigma_v2
+target: range_21s
+method: scale
+baseline: price_range_v2
+horizon: 21
+params:
+  calibration: by_vol

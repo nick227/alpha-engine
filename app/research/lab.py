@@ -11,6 +11,7 @@ Workflow
 Scenario fields: id, hypothesis (one sentence), family, inputs (feature expressions, see lab_features),
 target (range_5s | range_21s | rank_5s | bigmove_5s), method (scale | ridge | lightgbm | lightgbm_quantile),
 baseline (price_range_v2 | zero | base_rate | <scenario id>), horizon (sessions; must match the target).
+Range targets may set params.calibration (static | rolling | running | aci | by_vol; see calibration.py).
 
 Folds are fixed for every scenario: expanding training window (first 126 sessions), 63-session test blocks,
 training labels purged one horizon before each block. Reproducible: scenario hash + dataset content hash +
@@ -123,6 +124,8 @@ class Scenario:
             raise LabError(f"{sc.id}: method 'scale' takes exactly one daily-volatility input and a range target")
         if not sc.inputs:
             raise LabError(f"{sc.id}: no inputs")
+        if "calibration" in sc.params and TARGETS[sc.target]["kind"] != "range":
+            raise LabError(f"{sc.id}: params.calibration applies to range targets only")
         return sc
 
     def hash(self) -> str:
@@ -273,6 +276,15 @@ def _fit_predict(sc: Scenario, X: pd.DataFrame, lab: pd.DataFrame, tr: np.ndarra
             else:
                 pred = _lightgbm("reg", sc.seed(), sc.params).fit(Xtr, y[ok]).predict(Xall)
             scale = scale0 * np.exp(pred - np.nanmean(pred[tr]))
+        if "calibration" in sc.params:                            # sequential recalibration (calibration.py)
+            from app.research.calibration import calibrate
+
+            dates = np.sort(lab["d"].unique())
+            di = np.searchsorted(dates, lab["d"].to_numpy())
+            try:
+                return calibrate(ret, scale, di, tr, te, sc.horizon, ALPHA, sc.params)
+            except ValueError as exc:
+                raise LabError(str(exc)) from None
         return _calibrated_interval(ret, scale, tr, te)
     yv = lab["y"].to_numpy()
     ok = np.isfinite(yv[tr])

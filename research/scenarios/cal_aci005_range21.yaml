@@ -1,0 +1,12 @@
+id: cal_aci005_range21
+hypothesis: Adaptive conformal inference (Gibbs & Candes 2021, gamma 0.005) keeps long-run coverage near 80% under drift.
+family: calibration
+inputs:
+- sigma_v2
+target: range_21s
+method: scale
+baseline: price_range_v2
+horizon: 21
+params:
+  calibration: aci
+  gamma: 0.005
