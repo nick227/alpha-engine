@@ -78,7 +78,7 @@ def test_v1_fields_are_unchanged_and_the_contract_is_v1_1() -> None:
     conn = _db()
     with_pack = build_market_research(conn, ticker="AAPL", session=S1, bars_loader=_loader(S1))
     without = build_market_research(None, ticker="AAPL", session=S1, bars_loader=_loader(S1))
-    assert with_pack["contract"] == CONTRACT == "alpha-engine-market-research/v1.1"
+    assert with_pack["contract"] == CONTRACT == "alpha-engine-market-research/v1.2"
     for k in ("symbol", "asOfSession", "status", "metrics", "benchmarks", "relativeReturns", "regime",
               "barFingerprints", "observedSessions", "unavailableSymbols", "method", "units"):
         assert with_pack[k] == without[k], k

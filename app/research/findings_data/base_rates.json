@@ -1,0 +1,92 @@
+{
+ "table": "base_rates_2026-05-27.parquet",
+ "tableAsOf": "2026-05-27",
+ "dataset": "pit_v4",
+ "dataset_hash": "02c70098414e",
+ "holdout_start": "2026-05-28",
+ "built_at": "2026-12-01T08:57:10+00:00",
+ "horizons": [
+  1,
+  5,
+  21
+ ],
+ "min_episodes": 30,
+ "views": {
+  "move1": [
+   "move1"
+  ],
+  "full": [
+   "move1",
+   "volst",
+   "dhigh",
+   "mkt"
+  ]
+ },
+ "edges": {
+  "move1": {
+   "edges": [
+    -2.5,
+    -1.0,
+    1.0,
+    2.5
+   ],
+   "labels": [
+    "<=-2.5",
+    "-2.5..-1",
+    "-1..1",
+    "1..2.5",
+    ">=2.5"
+   ]
+  },
+  "volst": {
+   "edges": [
+    20.0,
+    80.0
+   ],
+   "labels": [
+    "low",
+    "normal",
+    "high"
+   ]
+  },
+  "dhigh": {
+   "edges": [
+    0.8,
+    0.95
+   ],
+   "labels": [
+    "<0.80",
+    "0.80-0.95",
+    ">=0.95"
+   ]
+  },
+  "mkt": {
+   "edges": [
+    15.0,
+    25.0
+   ],
+   "labels": [
+    "<15",
+    "15-25",
+    ">25"
+   ]
+  }
+ },
+ "windows": {
+  "volst": [
+   252,
+   126
+  ],
+  "dhigh": [
+   126,
+   60
+  ]
+ },
+ "cells": 404,
+ "cells_with_enough_episodes": 80,
+ "cells_differ_from_normal": 0,
+ "cells_spread_differs": 65,
+ "cells_std_spread_differs": 41,
+ "trials": 404,
+ "stability_rule": "differs from normal only if the CI excludes 0 on the same side in both halves"
+}

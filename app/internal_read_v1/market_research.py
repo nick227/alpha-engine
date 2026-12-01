@@ -8,6 +8,10 @@ v1.1 adds, without changing anything v1 returned, an AI context pack for the req
   directionalSignal  validated strategies in strategy_forward_performance (as of now)
   summary            2-4 deterministic sentences built only from the fields above
 Every addition is absent when its data is unavailable; nothing is filled with a default.
+
+v1.2 adds baseRates (app/research/base_rates.py): today's state from the stock's stored bars at the session (VIX
+from marketState), the matching cells of the lab-built historical table with their sample sizes and stability
+labels, and one sentence. Historical frequencies, not a forecast. Omitted for sessions before the table's as-of.
 """
 from __future__ import annotations
 
@@ -22,7 +26,7 @@ from app.internal_read_v1.regime_read import regime_series
 from app.research_publication.contract import bars_fingerprint
 from app.research_publication.service import load_bars
 
-CONTRACT = "alpha-engine-market-research/v1.1"
+CONTRACT = "alpha-engine-market-research/v1.2"
 VIX_ELEVATED, VIX_STRESSED = 20.0, 30.0       # summary wording only: calm < 20 <= elevated < 30 <= stressed
 RANGE_HORIZONS = (5, 21)
 
@@ -179,8 +183,10 @@ def _directional(conn: sqlite3.Connection) -> dict | None:
 
 def context_pack(conn: sqlite3.Connection, *, ticker: str, session: str) -> dict:
     price_range, reliability = _price_range(conn, ticker, session)
+    market = _market_state(conn, session)
     parts = {"priceRange": price_range, "rangeReliability": reliability,
-             "marketState": _market_state(conn, session), "directionalSignal": _directional(conn)}
+             "marketState": market, "directionalSignal": _directional(conn),
+             "baseRates": _base_rates(conn, ticker, session, market)}
     return {k: v for k, v in parts.items() if v is not None}
 
 
@@ -216,3 +222,96 @@ def _summary(ticker: str, session: str, close: float | None, pack: dict) -> dict
         out.append("No directional signal is validated." if ds["status"] == "none_validated" else
                    f"{ds['validatedStrategies']} strategies have a validated directional edge.")
     return {"summary": " ".join(out[:4])} if out else {}
+
+
+# ── v1.2 historical base rates ─────────────────────────────────────────────────────────────────────────
+
+def _cell_out(row: dict) -> dict:
+    from app.research import base_rates as B
+
+    out = {"n": int(row["n"]), "episodes": int(row["episodes"]), "label": row["label"]}
+    if row["episodes"] >= B.MIN_EPISODES:                      # under the minimum: counts only, no percentages
+        out.update({k: float(row[k]) for k in ("pct_up", "median", "p10", "p90", "mean", "diff_from_normal")})
+        out["diff_ci95"] = [float(row["diff_ci_low"]), float(row["diff_ci_high"])]
+        if row.get("spread_ratio") is not None and row["spread_ratio"] == row["spread_ratio"]:
+            out["spread_ratio"] = float(row["spread_ratio"])
+            out["spread_ci95"] = [float(row["spread_ci_low"]), float(row["spread_ci_high"])]
+            out["spread_label"] = row["spread_label"]
+        if row.get("std_spread_ratio") is not None and row["std_spread_ratio"] == row["std_spread_ratio"]:
+            out["std_spread_ratio"] = float(row["std_spread_ratio"])
+            out["std_spread_ci95"] = [float(row["std_spread_ci_low"]), float(row["std_spread_ci_high"])]
+            out["std_spread_label"] = row["std_spread_label"]
+    return out
+
+
+def _base_rates(conn: sqlite3.Connection, ticker: str, session: str, market: dict | None) -> dict | None:
+    from app.market_data.bars_store import session_bars
+    from app.research import base_rates as B
+
+    loaded = B.load()
+    if loaded is None or not table_present_bars(conn):
+        return None
+    man, table = loaded
+    head = {"tableAsOf": man["tableAsOf"], "dataset": man["dataset"], "builtAt": man["built_at"],
+            "evidence": "historical frequencies pooled over the survivorship-free panel (~1,000 stocks a day); "
+                        "not a forecast", "minEpisodes": man["min_episodes"]}
+    if session < man["tableAsOf"]:
+        return {**head, "status": "unavailable", "reason": "table built after session"}
+    rows = session_bars(conn, ticker, through=session, last=B.VOL_WINDOW + 70)
+    if not rows or rows[-1][0] != session:
+        return {**head, "status": "unavailable", "reason": f"no stored bar for {ticker} on {session}"}
+    values = B.state_from_closes([float(r[1]) for r in rows])
+    vix = (market or {}).get("vixClose")
+    values["mkt"] = float(vix) if isinstance(vix, (int, float)) else None
+    state = {k: {"value": v, "bucket": B.bucket(k, v)} for k, v in values.items() if v is not None}
+    if "move1" not in state:
+        return {**head, "status": "unavailable", "reason": "today's move is not measurable (missing bar or a "
+                                                           "price discontinuity)", "state": state}
+    views = []
+    for view, dims in B.VIEWS.items():
+        if any(d not in state for d in dims):
+            continue
+        cell = "|".join(f"{d}={state[d]['bucket']}" for d in dims)
+        sub = table[(table.view == view) & (table.cell == cell)]
+        views.append({"view": view, "dimensions": list(dims), "cell": cell,
+                      "horizons": {str(int(r["horizon"])): _cell_out(r) for r in sub.to_dict("records")}})
+    out = {**head, "status": "available", "state": state, "views": views,
+           "units": {"move1": "today's return in units of the stock's daily volatility (sigma_v2)",
+                     "volst": "percentile of today's volatility within the stock's last 252 sessions",
+                     "dhigh": "close / highest close of the last 126 sessions", "mkt": "VIX close",
+                     "returns": "fraction, close to close"}}
+    sentence = _base_rate_sentence(views)
+    if sentence:
+        out["summary"] = sentence
+    return out
+
+
+def table_present_bars(conn: sqlite3.Connection) -> bool:
+    from app.internal_read_v1.research_console.common import table_present
+
+    return table_present(conn, "price_bars")
+
+
+def _base_rate_sentence(views: list[dict]) -> str | None:
+    """One sentence, numbers and labels from the views only: 'historically', never a prediction."""
+    from app.research import base_rates as B
+
+    for v in sorted(views, key=lambda v: -len(v["dimensions"])):          # the most specific cell first
+        h5 = v["horizons"].get("5")
+        if h5 and h5["episodes"] >= B.MIN_EPISODES:
+            what = "situations like today's" if v["view"] == "full" else "days with a similar move"
+            avg = ("the average outcome differed from normal" if h5["label"] == B.LABEL_DIFFERS
+                   else "the average outcome was not different from normal")
+            if h5.get("std_spread_label") in ("more than its usual range", "less than its usual range"):
+                size = (f"{h5['std_spread_ratio']:.1f}× more than" if h5["std_spread_ratio"] > 1
+                        else f"{h5['std_spread_ratio']:.1f}× as much as")
+                return (f"Historically, after {what} ({h5['episodes']} independent episodes) stocks moved {size} "
+                        f"their usual 5-session range; {avg}.")
+            tail = ("a reliable difference from a normal week" if h5["label"] == B.LABEL_DIFFERS
+                    else "no reliable difference from a normal week")
+            return (f"Historically, {what} ({h5['episodes']} independent episodes) were followed by a rise "
+                    f"{h5['pct_up'] * 100:.0f}% of the time over 5 sessions; {tail}.")
+    counts = [v["horizons"]["5"]["episodes"] for v in views if "5" in v["horizons"]]
+    if counts:
+        return f"Too few similar past situations ({max(counts)} independent episodes) to give percentages."
+    return None
