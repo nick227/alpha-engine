@@ -60,7 +60,7 @@ TARGETS: dict[str, dict[str, Any]] = {
     "rank_5s": {"kind": "rank", "h": 5, "ret": "y5", "baselines": ("zero",)},
     "bigmove_5s": {"kind": "binary", "h": 5, "ret": "y5", "baselines": ("base_rate",)},
 }
-METHODS = ("scale", "ridge", "lightgbm", "lightgbm_quantile")
+METHODS = ("scale", "ridge", "lightgbm", "lightgbm_quantile", "knn")
 REQUIRED = ("id", "hypothesis", "family", "inputs", "target", "method", "baseline", "horizon")
 
 LEDGER_DDL = """
@@ -120,6 +120,8 @@ class Scenario:
             raise LabError(f"{sc.id}: horizon {sc.horizon} does not match target {sc.target}")
         if sc.method not in METHODS:
             raise LabError(f"{sc.id}: unknown method {sc.method!r} ({METHODS})")
+        if sc.method == "knn" and TARGETS[sc.target]["kind"] != "range":
+            raise LabError(f"{sc.id}: method 'knn' takes a range target")
         if sc.method == "scale" and (TARGETS[sc.target]["kind"] != "range" or len(sc.inputs) != 1):
             raise LabError(f"{sc.id}: method 'scale' takes exactly one daily-volatility input and a range target")
         if not sc.inputs:
@@ -258,6 +260,8 @@ def _fit_predict(sc: Scenario, X: pd.DataFrame, lab: pd.DataFrame, tr: np.ndarra
         ret, scale0 = lab["ret"].to_numpy(), lab["scale0"].to_numpy()
         if sc.method == "scale":                                  # input is a daily vol: scale it to the horizon
             scale = X.iloc[:, 0].to_numpy() * math.sqrt(sc.horizon)
+        elif sc.method == "knn":                                  # nearest past situations set the width
+            scale = scale0 * _knn_multiplier(X, ret / scale0, tr, int(sc.params.get("k", 200)))
         elif sc.method == "lightgbm_quantile":
             Xtr, med = _matrix(X, tr)
             Xte, _ = _matrix(X, te, med)
@@ -303,6 +307,34 @@ def _fit_predict(sc: Scenario, X: pd.DataFrame, lab: pd.DataFrame, tr: np.ndarra
         else:
             pred = Ridge(alpha=alpha).fit(ss.transform(Xtr), yv[tr][ok]).predict(ss.transform(Xte))
     return {"pred": pred}
+
+
+def _knn_multiplier(X: pd.DataFrame, z: np.ndarray, tr: np.ndarray, k: int) -> np.ndarray:
+    """Per row: sqrt(mean z^2 of its k nearest TRAINING rows) / sqrt(mean z^2 of all training rows), where z is the
+    outcome in v2-scale units. Inputs are standardized on the training rows (median-filled). Training rows use
+    their k nearest OTHER training rows (leave-self-out), so the calibration step never sees a row's own outcome."""
+    from sklearn.neighbors import NearestNeighbors
+
+    ok = np.zeros(len(z), dtype=bool)
+    ok[tr] = np.isfinite(z[tr])
+    pool = np.flatnonzero(ok)
+    Xtr, med = _matrix(X, pool)
+    mu, sd = Xtr.mean(axis=0), Xtr.std(axis=0)
+    sd[sd == 0] = 1.0
+    Xall, _ = _matrix(X, np.arange(len(X)), med)
+    Ztr, Zall = (Xtr - mu) / sd, (Xall - mu) / sd
+    z2 = z[pool] ** 2
+    base = float(np.mean(z2))
+    nn = NearestNeighbors(n_neighbors=min(k + 1, len(pool))).fit(Ztr)
+    _, idx = nn.kneighbors(Zall)
+    in_pool = np.full(len(z), -1)
+    in_pool[pool] = np.arange(len(pool))
+    out = np.empty(len(z))
+    for i in range(len(z)):
+        nb = idx[i]
+        nb = nb[nb != in_pool[i]][:k]                         # leave self out (training rows)
+        out[i] = math.sqrt(float(np.mean(z2[nb])) / base)
+    return out
 
 
 def _calibrated_interval(ret: np.ndarray, scale: np.ndarray, tr: np.ndarray, te: np.ndarray) -> dict[str, np.ndarray]:

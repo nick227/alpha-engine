@@ -116,6 +116,7 @@ def test_folds_are_fixed_purged_and_stop_before_the_holdout() -> None:
     ("rank_5s", "ridge", "zero", ["rank_within_day(zscore(r5, 20))", "vol21"]),
     ("range_5s", "ridge", "price_range_v2", ["vol21", "zscore(r1, 20)"]),
     ("range_21s", "scale", "price_range_v2", ["vol21"]),
+    ("range_5s", "knn", "price_range_v2", ["abs(r1 / sigma_v2)", "vol21 / sigma_v2"]),
     ("bigmove_5s", "ridge", "base_rate", ["vol21 / sigma_v2"]),
 ])
 def test_changing_inputs_after_a_cut_leaves_earlier_predictions_unchanged(target, method, baseline, inputs) -> None:
