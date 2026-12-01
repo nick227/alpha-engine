@@ -988,3 +988,57 @@ def api_research_data_lifecycle() -> dict[str, Any]:
 
     return report(db_path())
 
+
+
+@router.get('/market-data/core')
+def market_data_core(request: Request) -> dict[str, Any]:
+    import os
+    from app.market_data.coverage import core_symbols
+    from app.jobs.market_data import read_status
+    db_path = _svc(request).store.conn.execute('PRAGMA database_list').fetchone()[2]
+    return {'symbols': core_symbols(), 'background': {
+        'marketDataEnabled': os.environ.get('ALPHA_MARKET_DATA_ENABLED', '').lower() == 'true',
+        'researchLifecycleEnabled': os.environ.get('ALPHA_RESEARCH_LIFECYCLE_ENABLED', '').lower() == 'true',
+        'liveBarsEnabled': os.environ.get('ALPHA_LIVE_BARS_ENABLED', '').lower() == 'true',
+        'lastMarketDataRun': read_status(db_path),
+    }}
+
+
+@router.put('/market-data/coverage')
+async def market_data_coverage(request: Request) -> dict[str, Any]:
+    # This service-to-service write only changes downloader coverage, never trading admission.
+    # Require the key even when the read API permits insecure local reads.
+    import os
+    import hmac
+    key = os.environ.get('INTERNAL_READ_KEY', '').strip()
+    if not key or not hmac.compare_digest(request.headers.get('x-internal-key', ''), key):
+        raise HTTPException(status_code=401, detail='service key required')
+    from app.market_data.coverage import replace_coverage, normalize_symbols
+    payload = await request.json()
+    try:
+        symbols = normalize_symbols(payload.get('symbols'))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    import sqlite3
+    from starlette.concurrency import run_in_threadpool
+    db_path = _svc(request).store.conn.execute('PRAGMA database_list').fetchone()[2]
+    def persist():
+        conn = sqlite3.connect(db_path, timeout=30)
+        try:
+            replace_coverage(conn, symbols)
+        finally:
+            conn.close()
+    await run_in_threadpool(persist)
+    return {'symbols': symbols}
+
+
+@router.get('/market-data/observations')
+def market_data_observations(request: Request, symbols: str) -> dict[str, Any]:
+    from app.market_data.coverage import observations
+    wanted = symbols.split(',')
+    if len(wanted) > 100:
+        raise HTTPException(status_code=400, detail='maximum 100 symbols')
+    try:
+        return {'observations': observations(_svc(request).store.conn, wanted)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

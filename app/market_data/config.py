@@ -161,6 +161,9 @@ def resolve_universe(conn: sqlite3.Connection, cfg: dict[str, Any] | None = None
             from app.core.active_universe import get_active_universe_tickers
 
             syms |= {s for s in get_active_universe_tickers(sqlite_conn=conn) if _SYMBOL.match(s)}
+        if cfg['tiers'][tier.name].get('subscriptions'):
+            from app.market_data.coverage import coverage_symbols
+            syms |= set(coverage_symbols(conn))
         if tier.from_db:
             syms |= set(liquid_db_tickers(conn, tier.from_db))
         out[tier.name] = sorted(syms - seen)

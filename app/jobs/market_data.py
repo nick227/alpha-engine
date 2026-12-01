@@ -29,6 +29,7 @@ from app.market_data.bars_store import last_bar_dates, upsert_daily_bars
 from app.market_data.config import fred_series, load_config, resolve_universe, tiers as config_tiers
 from app.market_data.freshness import build_report
 from app.market_data.storage import budget
+from app.market_data.coverage import record_ingestion
 
 logger = logging.getLogger("market_data")
 
@@ -139,7 +140,9 @@ def refresh(
                     except Exception as exc:  # provider failure: keep going, record it
                         failed_chunks += 1
                         errors.append(f"{tier.name}: {type(exc).__name__}: {exc}"[:300])
+                        record_ingestion(conn, chunk, set())
                         continue
+                    chunk_successful = set()
                     conn.execute("BEGIN IMMEDIATE")
                     try:
                         for sym, rows in fetched.items():
@@ -150,10 +153,12 @@ def refresh(
                             ins, cor, unch = ins + i, cor + c, unch + u
                             if keep:
                                 got.add(sym)
+                                chunk_successful.add(sym)
                         conn.execute("COMMIT")
                     except Exception:
                         conn.execute("ROLLBACK")
                         raise
+                    record_ingestion(conn, chunk, chunk_successful)
                 remaining -= ins
                 missing = sorted(set(symbols) - got)
                 info.update(state="succeeded" if not missing and not failed_chunks else "partial",
@@ -191,7 +196,9 @@ def refresh(
             fresh = build_report(conn, today=today, cfg=cfg, universe=resolve_universe(conn, cfg))
         finally:
             conn.close()
-        partial = errors or any(t.get("state") != "succeeded" for t in tiers_out.values())
+        optional = {name for name, tier_cfg in cfg['tiers'].items() if tier_cfg.get('required') is False}
+        required_errors = [e for e in errors if e.split(':', 1)[0] not in optional]
+        partial = required_errors or any(t.get("state") != "succeeded" for name, t in tiers_out.items() if name not in optional)
         rec = {**base, "state": "partial" if partial else "succeeded", "budget": plan_budget, "tiers": tiers_out,
                "fred": fred_out, "errors": errors[:50], "last_full": last_full,
                "freshness": {"ok": fresh["ok"], "reference": fresh["reference"],

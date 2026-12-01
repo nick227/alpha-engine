@@ -96,7 +96,9 @@ def _get_symbols(
     """Symbols to refresh: active universe, optionally plus feature_snapshot."""
     from app.core.active_universe import get_active_universe_tickers
 
-    symbols: set[str] = set()
+    from app.market_data.coverage import coverage_symbols
+
+    symbols: set[str] = set(coverage_symbols(conn))
     for s in get_active_universe_tickers(tenant_id=tenant_id, sqlite_conn=conn):
         t = str(s).strip().upper()
         if t:
@@ -376,18 +378,24 @@ def run_download(
             batch_data = _fetch_batch(chunk, start, today)
             if len(batch_data) < len(chunk):
                 time.sleep(5.0)
-                retry = _fetch_batch(chunk, start, today)
+                retry = _fetch_batch([s for s in chunk if s not in batch_data], start, today)
                 for k, v in retry.items():
                     if k not in batch_data:
                         batch_data[k] = v
             hits = len(batch_data)
             misses = len(chunk) - hits
 
+            successful: set[str] = set()
             chunk_rows: list[tuple] = []
             for sym, df in batch_data.items():
-                chunk_rows.extend(_df_to_rows(sym, df, tenant_id))
+                valid_rows = _df_to_rows(sym, df, tenant_id)
+                chunk_rows.extend(valid_rows)
+                if valid_rows:
+                    successful.add(sym)
 
             written = _write_bars(conn, chunk_rows)
+            from app.market_data.coverage import record_ingestion
+            record_ingestion(conn, chunk, successful)
             total_written += written
             total_errors += misses
 
