@@ -192,3 +192,10 @@ def test_scenarios_are_validated_and_scaffolded(tmp_path: Path) -> None:
     with pytest.raises(L.LabError, match="missing"):
         L.Scenario.from_dict({k: v for k, v in raw.items() if k != "hypothesis"})
     assert _sc().hash() != _sc(inputs=["vol21"]).hash() and _sc().hash() == _sc().hash()
+
+
+def test_sector_relative_uses_the_industry_column_on_the_same_date() -> None:
+    p = pd.DataFrame({"d": ["2026-01-05"] * 4 + ["2026-01-06"] * 2, "ticker": ["A", "B", "C", "D", "A", "B"],
+                      "industry": ["x", "x", "y", None, "x", "x"], "v": [1.0, 3.0, 5.0, 7.0, 10.0, 30.0]})
+    out = LF.Evaluator(p)("sector_relative(v)").tolist()
+    assert out == [-1.0, 1.0, 0.0, 0.0, -10.0, 10.0]    # unknown industry is its own group

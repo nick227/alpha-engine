@@ -1,0 +1,10 @@
+id: attn_pv_spike_range5
+hypothesis: A Wikipedia pageview spike (relative to the stock's own recent attention) signals news, so the next 5 sessions move more than its volatility alone implies; ranges should widen for spiking stocks
+  and narrow for quiet ones.
+family: attention
+inputs:
+- zscore(wiki_pv, 60)
+target: range_5s
+method: ridge
+baseline: price_range_v2
+horizon: 5

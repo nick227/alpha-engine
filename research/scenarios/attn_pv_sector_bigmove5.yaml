@@ -1,0 +1,9 @@
+id: attn_pv_sector_bigmove5
+hypothesis: Attention that is unusual relative to the stock's industry (not market-wide news) predicts stock-specific big moves over the next 5 sessions.
+family: attention
+inputs:
+- sector_relative(zscore(wiki_pv, 60))
+target: bigmove_5s
+method: ridge
+baseline: base_rate
+horizon: 5
