@@ -20,9 +20,27 @@ MIN_FORWARD_SESSIONS = 20   # forecast dates (clusters) before forward coverage 
 TARGET = {"80": 0.80, "50": 0.50}
 
 def _current_method() -> str:
+    from app.forecast.range_band import SERVED_METHOD
+
+    return SERVED_METHOD
+
+
+def _previous_method() -> str:
     from app.forecast.price_range import METHOD
 
-    return METHOD
+    return METHOD                           # price_range/v2: served until the switch, a scored shadow after it
+
+
+def _method_for(conn: sqlite3.Connection, cutoff: str | None = None) -> str:
+    """The method being served at `cutoff` (now when None): the current one once it has rows known by then,
+    otherwise price_range/v2, which was served before the switch."""
+    served = _current_method()
+    if cutoff:
+        row = fetch_one(conn, "SELECT 1 AS x FROM price_range_forecasts WHERE method = ? AND feature_session <= ? "
+                              "AND julianday(created_at) <= julianday(?) LIMIT 1", (served, cutoff[:10], cutoff))
+    else:
+        row = fetch_one(conn, "SELECT 1 AS x FROM price_range_forecasts WHERE method = ? LIMIT 1", (served,))
+    return served if row else _previous_method()
 
 
 def _served() -> tuple[str, tuple[str, ...]]:
@@ -33,11 +51,15 @@ def _served() -> tuple[str, tuple[str, ...]]:
 
 
 METHOD_NOTE = {
-    "method": "price_range/v2",
-    "range": "close x (1 + z_q x sigma x sqrt(h)); sigma = sqrt(0.5 s63^2 + 0.5 s252^2) (63-session daily "
-             "volatility shrunk toward the stock's 252-session volatility); z_q = empirical quantiles of "
+    "method": "price_range/v2-cluster/v1",
+    "range": "close x (1 + z_q x scale); scale = sigma x sqrt(h); sigma = sqrt(0.5 s63^2 + 0.5 s252^2) (63-session "
+             "daily volatility shrunk toward the stock's 252-session volatility); z_q = empirical quantiles of "
              "standardized h-session outcomes pooled over the active universe, using only outcomes realized "
              "by the forecast date",
+    "after_big_moves": "5-session ranges are widened after large moves: scale x exp(f(|today's return| / sigma)), "
+                       "f refitted daily on realized outcomes (tested: holds closer to 80% after large moves, "
+                       "same overall accuracy). 21-session ranges are price_range/v2's.",
+    "previous_method": "price_range/v2 (served until the switch; still recorded and scored)",
     "quantiles": [0.10, 0.25, 0.50, 0.75, 0.90],
     "median": "historical median drift over the horizon, not a directional view",
     "not_forecast": {"direction": "no validated directional skill",
@@ -88,7 +110,7 @@ def _forward(conn: sqlite3.Connection, horizon: int | None, cutoff: str | None =
     rows = fetch_all(conn, f"SELECT horizon_sessions, feature_session, AVG(inside80) AS c80, AVG(inside50) AS c50, "
                            f"COUNT(*) AS n, AVG((upper80 - lower80) / close) AS w80 FROM price_range_forecasts "
                            f"WHERE evaluated_at IS NOT NULL AND method = ? {where} GROUP BY 1, 2",
-                     (_current_method(), *params)) or []
+                     (_method_for(conn, cutoff), *params)) or []
     out = []
     for h in sorted({r["horizon_sessions"] for r in rows}):
         rs = [r for r in rows if r["horizon_sessions"] == h]
@@ -115,7 +137,7 @@ def _historical(conn: sqlite3.Connection, horizon: int | None, cutoff: str | Non
     guard = " AND julianday(computed_at) <= julianday(?) AND test_end <= ?" if cutoff else ""
     cut_params = (cutoff, cutoff[:10]) if cutoff else ()
     row = fetch_one(conn, "SELECT run_id FROM price_range_calibration WHERE method = ?" + guard
-                    + " ORDER BY computed_at DESC LIMIT 1", (_current_method(), *cut_params))
+                    + " ORDER BY computed_at DESC LIMIT 1", (_method_for(conn, cutoff), *cut_params))
     if not row and not cutoff:
         g, gp = _served()
         row = fetch_one(conn, f"SELECT run_id FROM price_range_calibration WHERE {g} ORDER BY computed_at DESC LIMIT 1",
@@ -146,7 +168,7 @@ def build_forecasts(conn: sqlite3.Connection, *, ticker: str | None = None, hori
                         latest=page_dict(dataset_status="unavailable", as_of=None, total=None, limit=limit,
                                          offset=offset, rows=[]), calibration={"historical_simulation": [],
                                                                                 "forward": []}, history=None)
-    method = _current_method()
+    method = _method_for(conn)
     latest = (fetch_one(conn, "SELECT MAX(feature_session) AS s FROM price_range_forecasts WHERE method = ?",
                         (method,)) or {}).get("s")
     if latest is None:  # the current method has not run yet: show the newest forecasts of any served method
@@ -167,11 +189,14 @@ def build_forecasts(conn: sqlite3.Connection, *, ticker: str | None = None, hori
                            f"LIMIT ? OFFSET ?", (*params, limit, offset)) or []
     history = None
     if symbol:
-        g, gp = _served()
-        hist = fetch_all(conn, f"SELECT * FROM price_range_forecasts WHERE ticker = ? AND {g} "
+        served, prev = _current_method(), _previous_method()
+        switch = (fetch_one(conn, "SELECT MIN(feature_session) AS s FROM price_range_forecasts WHERE method = ?",
+                            (served,)) or {}).get("s") or "9999-12-31"
+        hist = fetch_all(conn, "SELECT * FROM price_range_forecasts WHERE ticker = ? "
+                               "AND (method = ? OR (method = ? AND feature_session < ?)) "
                                + ("AND horizon_sessions = ? " if h else "")
                                + "ORDER BY feature_session DESC, horizon_sessions LIMIT 60",
-                         (symbol, *gp, h) if h else (symbol, *gp)) or []
+                         (symbol, served, prev, switch, h) if h else (symbol, served, prev, switch)) or []
         history = [_row(r) for r in hist]
     return envelope(
         "forecasts", forecasts_contract=CONTRACT, method=METHOD_NOTE,
@@ -199,7 +224,8 @@ def _research_forecasts(conn: sqlite3.Connection, *, ticker: str | None, horizon
                         reason="explicit_timezone_cutoff_required", research_context=None)
     status = "empty" if table_present(conn, "price_range_forecasts") else "unavailable"
     filters = ["method = ?", "feature_session <= ?", "julianday(created_at) <= julianday(?)"]
-    params: list[Any] = [_current_method(), cutoff[:10], cutoff]
+    method_then = _method_for(conn, cutoff) if status != "unavailable" else _current_method()
+    params: list[Any] = [method_then, cutoff[:10], cutoff]
     if ticker:
         filters.append("ticker = ?")
         params.append(ticker.strip().upper())
@@ -222,7 +248,7 @@ def _research_forecasts(conn: sqlite3.Connection, *, ticker: str | None, horizon
         status = "available"
     return envelope("forecasts", forecasts_contract=CONTRACT, method=METHOD_NOTE, dataset_status=status,
                     research_context={"contract": "alpha-engine-forecast-evidence/v1", "cutoff": cutoff,
-                                      "method": _current_method(), "outcomes_included": False,
+                                      "method": method_then, "outcomes_included": False,
                                       "limitations": ["Ranges do not establish directional skill.",
                                           "Current packaged findings and experimental direction are excluded.",
                                           "Only forecasts persisted by the cutoff are available; no historical regeneration.",

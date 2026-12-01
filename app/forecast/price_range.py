@@ -89,6 +89,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(price_range_forecasts)")}
     if "experimental_json" not in cols:
         conn.execute("ALTER TABLE price_range_forecasts ADD COLUMN experimental_json TEXT")
+    if "state_json" not in cols:            # today's state at the forecast (live band check); never served
+        conn.execute("ALTER TABLE price_range_forecasts ADD COLUMN state_json TEXT")
 
 
 # Experimental directional reading attached to 5-session forecasts: the strongest (but unsupported)
@@ -209,15 +211,16 @@ def forecast(dates: list[str], closes: np.ndarray, tickers: list[str], *, at: in
 
 def backtest_coverage(dates: list[str], closes: np.ndarray, tickers: list[str], h: int,
                       sessions: int = BACKTEST_SESSIONS,
-                      vol: tuple[np.ndarray, np.ndarray] | None = None) -> dict[str, Any]:
+                      vol: tuple[np.ndarray, np.ndarray] | None = None, vol_at=None) -> dict[str, Any]:
     """Walk-forward coverage over the last `sessions` rows: forecasts on non-overlapping dates (every h rows),
     each from data through its own date only, scored against the realized close h sessions later."""
     n = len(dates)
     starts = list(range(max(VOL_WINDOW + h + 50, n - sessions - h), n - h, h))
     hits80, hits50, widths80, widths50, per_date = [], [], [], [], []
-    vol = daily_vol(closes) if vol is None else vol
+    vol = daily_vol(closes) if vol is None and vol_at is None else vol
     for at in starts:
-        fc = forecast(dates, closes, tickers, at=at, vol=vol).get(h, {})
+        v = vol_at(at) if vol_at is not None else vol            # vol_at: a scale refitted with data <= at only
+        fc = forecast(dates, closes, tickers, at=at, vol=v).get(h, {})
         if "rows" not in fc:
             continue
         d80 = []
@@ -250,7 +253,8 @@ def backtest_coverage(dates: list[str], closes: np.ndarray, tickers: list[str], 
 # ── persistence ───────────────────────────────────────────────────────────────
 
 def persist(conn: sqlite3.Connection, fc: dict[int, dict[str, Any]], backtests: list[dict[str, Any]], *,
-            session: str, run_id: str, now: str, method: str = METHOD) -> dict[str, int]:
+            session: str, run_id: str, now: str, method: str = METHOD,
+            states: dict[str, dict[str, Any]] | None = None) -> dict[str, int]:
     written = 0
     for h, f in fc.items():
         if "rows" not in f:
@@ -261,11 +265,12 @@ def persist(conn: sqlite3.Connection, fc: dict[int, dict[str, Any]], backtests: 
             cur = conn.execute(
                 "INSERT OR IGNORE INTO price_range_forecasts (ticker, feature_session, horizon_sessions, method, run_id, "
                 "created_at, close, sigma_daily, lower80, lower50, median, upper50, upper80, z_quantiles_json, "
-                "calibration_n, calibration_start, calibration_end, experimental_json) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "calibration_n, calibration_start, calibration_end, experimental_json, state_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (r["ticker"], session, h, method, run_id, now, r["close"], r["sigma_daily"], r["lower80"], r["lower50"],
                  r["median"], r["upper50"], r["upper80"], zq, f["calibration_n"], f["calibration_start"],
-                 f["calibration_end"], json.dumps(exp) if exp else None))
+                 f["calibration_end"], json.dumps(exp) if exp else None,
+                 json.dumps(states[r["ticker"]]) if states and r["ticker"] in states else None))
             written += cur.rowcount
     for b in backtests:
         if not b.get("forecasts"):
@@ -339,7 +344,10 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
     today = today or datetime.now(timezone.utc).date()
     now = datetime.now(timezone.utc).isoformat()
     run_id = f"rng_{uuid.uuid4().hex[:12]}"
-    rec: dict[str, Any] = {"run_id": run_id, "method": METHOD, "trigger": trigger, "dry_run": dry_run, "started_at": now}
+    from app.forecast import range_band as RB
+
+    rec: dict[str, Any] = {"run_id": run_id, "method": RB.SERVED_METHOD, "trigger": trigger, "dry_run": dry_run,
+                           "started_at": now}
     lock = None if dry_run else pipeline_control.try_lock(db_path)
     if not dry_run and lock is None:
         rec.update(state="skipped", reason="writer_lock_held")
@@ -354,33 +362,50 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
             dates, closes, kept = load_closes(conn, tickers, session)
             if not dates or dates[-1] != session:
                 raise StaleDataError(f"no bars for {session}", report)
-            fc = forecast(dates, closes, kept)
+            vol = daily_vol(closes)
+            fc = forecast(dates, closes, kept, vol=vol)          # price_range/v2: scored shadow from the switch on
+            # served (price_range/v2-cluster/v1): the 5-session range widened after big moves, v2's 21-session range
+            try:
+                served_5 = RB.served_forecast(dates, closes, kept, vol)
+            except ValueError as exc:                            # never v2 under the served name
+                served_5 = {"error": f"clustering scale unavailable: {exc}"}
+            served = {RB.CLUSTER_H: served_5, 21: fc[21]}
             # forecasts only for tickers whose own last bar is the session
             current = {t for j, t in enumerate(kept) if np.isfinite(closes[-1, j])}
             readings = reversal_readings(closes, kept, len(dates) - 1)
-            for h, f in fc.items():
-                if "rows" in f:
-                    f["rows"] = [r for r in f["rows"] if r["ticker"] in current]
-                    if h == REVERSAL_HORIZON:
-                        for r in f["rows"]:
-                            r["experimental"] = readings.get(r["ticker"])
-            backtests = [backtest_coverage(dates, closes, kept, h) for h in HORIZONS]
+            m1 = RB.move1(vol[0][-1], vol[1][-1])
+            states = {t: {"move1": float(m1[j])} for j, t in enumerate(kept) if np.isfinite(m1[j])}
+            for out in (fc, served):
+                for h, f in out.items():
+                    if "rows" in f:
+                        f["rows"] = [r for r in f["rows"] if r["ticker"] in current]
+                        if h == REVERSAL_HORIZON:
+                            for r in f["rows"]:
+                                r["experimental"] = readings.get(r["ticker"])
+            backtests = [backtest_coverage(dates, closes, kept, h, vol=vol) for h in HORIZONS]
+            served_backtests = [RB.backtest(dates, closes, kept, vol) if "rows" in served_5 else {"horizon_sessions": 5},
+                                backtests[1]]
             shadow = _shadow(conn, session)                # recorded and scored, never served (range_shadow.py)
             rec["shadow"] = {k: v for k, v in shadow.items() if k != "methods"}
             if "methods" in shadow:
                 rec["shadow"]["forecasts"] = {m: {h: len(f.get("rows", [])) for h, f in fc_.items()}
                                               for m, (fc_, _) in shadow["methods"].items()}
+            summary = lambda bts: {b["horizon_sessions"]: {k: b.get(k) for k in (     # noqa: E731
+                "forecasts", "coverage80", "coverage50", "coverage80_ci95", "mean_width80_pct")} for b in bts}
             rec.update(feature_session=session, tickers=len(tickers),
-                       forecasts={h: len(f.get("rows", [])) for h, f in fc.items()},
-                       errors={h: f["error"] for h, f in fc.items() if "error" in f},
-                       backtest={b["horizon_sessions"]: {k: b.get(k) for k in ("forecasts", "coverage80", "coverage50",
-                                                                                  "coverage80_ci95", "mean_width80_pct")}
-                                 for b in backtests})
+                       forecasts={h: len(f.get("rows", [])) for h, f in served.items()},
+                       errors={h: f["error"] for h, f in served.items() if "error" in f},
+                       backtest=summary(served_backtests),
+                       v2_shadow={"method": METHOD, "forecasts": {h: len(f.get("rows", [])) for h, f in fc.items()},
+                                  "backtest": summary(backtests)})
             if not dry_run:
                 ensure_schema(conn)  # executescript commits on its own: never inside the transaction below
                 conn.execute("BEGIN IMMEDIATE")
                 try:
-                    rec["persisted"] = persist(conn, fc, backtests, session=session, run_id=run_id, now=now)
+                    rec["persisted"] = persist(conn, served, served_backtests, session=session, run_id=run_id, now=now,
+                                               method=RB.SERVED_METHOD, states=states)
+                    rec["v2_shadow"]["persisted"] = persist(conn, fc, backtests, session=session,
+                                                            run_id=f"{run_id}-v2", now=now, states=states)
                     if "methods" in shadow:
                         from app.forecast import range_shadow as RS
 
@@ -402,7 +427,7 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
                 except Exception:
                     conn.execute("ROLLBACK")
                     raise
-            rec["state"] = "succeeded" if any("rows" in f and f["rows"] for f in fc.values()) else "failed"
+            rec["state"] = "succeeded" if any("rows" in f and f["rows"] for f in served.values()) else "failed"
             if rec["state"] == "failed":
                 rec["error"] = "no forecasts produced"
         finally:

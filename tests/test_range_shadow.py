@@ -12,6 +12,7 @@ import pytest
 pytest.importorskip("httpx")
 
 from app.forecast import price_range as P
+from app.forecast import range_band as RB
 from app.forecast import range_shadow as S
 from tests.test_price_range import _db, _sessions
 
@@ -67,17 +68,18 @@ def test_shadow_is_recorded_scored_and_leaves_v2_untouched(tmp_path: Path, monke
     without = _with_etfs(tmp_path / "b")
     P.run(without, today=date(2026, 11, 29))
     v2 = f"method = '{P.METHOD}'"
-    assert _rows(with_shadow, v2) == _rows(without, v2) and _rows(without, f"method <> '{P.METHOD}'") == []
+    shadow_only = "method IN ('" + "','".join(S.SHADOW_METHODS) + "')"
+    assert _rows(with_shadow, v2) == _rows(without, v2) and _rows(without, shadow_only) == []
     # scored the same way: the ranges stage evaluates matured shadow rows too
     conn = sqlite3.connect(with_shadow)
     got = dict(conn.execute("SELECT method, COUNT(*) FROM price_range_forecasts WHERE evaluated_at IS NOT NULL "
                             "GROUP BY 1").fetchall())
-    assert got == {P.METHOD: 30, S.METHOD_V2_ETF: 13, S.METHOD_TWOPART: 13}               # 5-session rows matured
+    assert got == {P.METHOD: 30, RB.SERVED_METHOD: 30, S.METHOD_V2_ETF: 13, S.METHOD_TWOPART: 13}  # 5-session rows
     runs = {r[0] for r in conn.execute("SELECT DISTINCT run_id FROM price_range_forecasts WHERE method IN (?, ?)",
                                        S.SHADOW_METHODS)}
     assert runs == {f"{rec['run_id']}-shadow-v2etf", f"{rec['run_id']}-shadow-twopart"}
     cal = dict(conn.execute("SELECT method, COUNT(*) FROM price_range_calibration GROUP BY 1").fetchall())
-    assert cal == {P.METHOD: 2, S.METHOD_V2_ETF: 2, S.METHOD_TWOPART: 2}
+    assert cal == {P.METHOD: 2, RB.SERVED_METHOD: 2, S.METHOD_V2_ETF: 2, S.METHOD_TWOPART: 2}
     conn.close()
 
 
@@ -132,7 +134,7 @@ def test_a_shadow_failure_never_affects_the_served_method(tmp_path: Path, monkey
     _patch(monkeypatch)
 
     def persist(conn, fc, bt, *, method=P.METHOD, **kw):            # the shadow write fails half-way
-        if method != P.METHOD:
+        if method in S.SHADOW_METHODS:
             real_persist(conn, fc, bt, method=method, **kw)
             raise sqlite3.OperationalError("disk full")
         return real_persist(conn, fc, bt, method=method, **kw)
@@ -141,7 +143,8 @@ def test_a_shadow_failure_never_affects_the_served_method(tmp_path: Path, monkey
     path2 = _with_etfs(tmp_path / "b")
     rec = P.run(path2, today=date(2026, 11, 29))
     assert rec["state"] == "succeeded" and rec["shadow"]["state"] == "failed"
-    assert len(_rows(path2, f"method = '{P.METHOD}'")) == 60 and _rows(path2, f"method <> '{P.METHOD}'") == []
+    assert len(_rows(path2, f"method = '{P.METHOD}'")) == 60
+    assert _rows(path2, "method IN ('" + "','".join(S.SHADOW_METHODS) + "')") == []
 
 
 def test_twopart_vol_uses_only_data_known_at_the_forecast_session() -> None:
