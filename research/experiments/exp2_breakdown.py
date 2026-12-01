@@ -26,7 +26,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", required=True)
     a = ap.parse_args()
-    df, dhash = F.load_dataset(a.dataset)
+    df, manifest = F.load_dataset(a.dataset)
+    dhash = manifest["content_sha256"]
     vix = df.groupby("d").mac_VIXCLS.first()
     conn = sqlite3.connect(L.LEDGER)
     runs = conn.execute("SELECT scenario_id, oof_path FROM runs WHERE family = 'market_vol_scale' AND stage = 'full' "
