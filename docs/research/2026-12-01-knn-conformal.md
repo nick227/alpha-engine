@@ -19,3 +19,12 @@ from leave-self-out neighbour sets.
 - **Data:** `pit_v4` walk-forward folds (3 folds, 187 test dates). The stock-panel holdout was already used once (band test) and isn't reused.
 - **Gate:** the lab's standard rule, better than v2 on the 80% interval score with t ≤ −2 (Newey–West, independent dates).
 - **One run.** No re-specification afterwards.
+
+## Stock-panel result (single run): **FAIL**
+`knn_k200_range5` on pit_v4: interval score 0.22358 vs v2 0.21875, **+2.21% worse, t +2.16**; coverage 73.5% vs 76.0%.
+
+The sandbox gain doesn't transfer to single stocks, the same pattern as experiment #2's market-state range. On
+market-driven assets (ETFs, FX, commodities) the nearest past situations carry the market's state. For single stocks,
+stock-specific risk dominates, and borrowing other stocks' outcomes adds noise. The screen did its job: the method
+passed on cheap long history and failed the one stock-panel test, with no tuning in between. Closed for stocks; it
+stays a candidate for ETF/index ranges alongside the two-part range (shadow run in production, PR #62).
