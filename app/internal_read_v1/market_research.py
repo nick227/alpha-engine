@@ -233,6 +233,10 @@ def _cell_out(row: dict) -> dict:
     if row["episodes"] >= B.MIN_EPISODES:                      # under the minimum: counts only, no percentages
         out.update({k: float(row[k]) for k in ("pct_up", "median", "p10", "p90", "mean", "diff_from_normal")})
         out["diff_ci95"] = [float(row["diff_ci_low"]), float(row["diff_ci_high"])]
+        if row.get("spread_ratio") is not None and row["spread_ratio"] == row["spread_ratio"]:
+            out["spread_ratio"] = float(row["spread_ratio"])
+            out["spread_ci95"] = [float(row["spread_ci_low"]), float(row["spread_ci_high"])]
+            out["spread_label"] = row["spread_label"]
     return out
 
 
@@ -292,6 +296,13 @@ def _base_rate_sentence(views: list[dict]) -> str | None:
         h5 = v["horizons"].get("5")
         if h5 and h5["episodes"] >= B.MIN_EPISODES:
             what = "situations like today's" if v["view"] == "full" else "days with a similar move"
+            avg = ("the average outcome differed from normal" if h5["label"] == B.LABEL_DIFFERS
+                   else "the average outcome was not different from normal")
+            if h5.get("spread_label") in ("wider than normal", "narrower than normal"):
+                size = (f"{h5['spread_ratio']:.1f}× wider than" if h5["spread_ratio"] > 1
+                        else f"{h5['spread_ratio']:.1f}× as wide as")
+                return (f"Historically, after {what} ({h5['episodes']} independent episodes) the range of 5-session "
+                        f"outcomes was {size} a normal week; {avg}.")
             tail = ("a reliable difference from a normal week" if h5["label"] == B.LABEL_DIFFERS
                     else "no reliable difference from a normal week")
             return (f"Historically, {what} ({h5['episodes']} independent episodes) were followed by a rise "

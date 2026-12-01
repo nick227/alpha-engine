@@ -62,7 +62,7 @@ def test_build_excludes_every_outcome_reaching_the_holdout(tmp_path: Path) -> No
     assert json.loads((store / "base_rates.json").read_text())["trials"] == len(table)
 
 
-def _with_table(monkeypatch: pytest.MonkeyPatch, as_of: str = "2026-05-27") -> None:
+def _with_table(monkeypatch: pytest.MonkeyPatch, as_of: str = "2026-05-27", spread: float | None = None) -> None:
     rows = []
     for view, dims in B.VIEWS.items():
         for h in B.HORIZONS:
@@ -78,7 +78,10 @@ def _with_table(monkeypatch: pytest.MonkeyPatch, as_of: str = "2026-05-27") -> N
                 rows.append({"view": view, "cell": cell, "horizon": h, "n": 4000, "episodes": 61 if h < 21 else 14,
                              "label": B.LABEL_NONE if h < 21 else B.LABEL_FEW, "pct_up": 0.55, "median": 0.004,
                              "p10": -0.06, "p90": 0.07, "mean": 0.003, "diff_from_normal": 0.001,
-                             "diff_ci_low": -0.004, "diff_ci_high": 0.006})
+                             "diff_ci_low": -0.004, "diff_ci_high": 0.006,
+                             **({"spread_ratio": spread, "spread_ci_low": spread - 0.2, "spread_ci_high": spread + 0.2,
+                                 "spread_label": "wider than normal" if spread - 0.2 > 1 else "narrower than normal"
+                                 if spread + 0.2 < 1 else "no reliable spread difference"} if spread else {})})
     man = {"table": "x", "tableAsOf": as_of, "dataset": "pit_v4", "built_at": "2026-12-01T09:00:00+00:00",
            "min_episodes": B.MIN_EPISODES}
     monkeypatch.setattr(B, "load", lambda: (man, pd.DataFrame(rows)))
@@ -139,3 +142,19 @@ def test_the_shipped_table_and_manifest_are_consistent() -> None:
     assert man["tableAsOf"] < man["holdout_start"] and man["trials"] == len(table) == man["cells"]
     assert (table[table.episodes < B.MIN_EPISODES].label == B.LABEL_FEW).all()
     assert set(table.horizon) == set(B.HORIZONS)
+
+
+@pytest.mark.parametrize("spread,lead", [(1.6, "1.6× wider than a normal week"), (0.5, "0.5× as wide as a normal week"),
+                                         (1.1, None)])
+def test_the_sentence_leads_with_spread_only_when_its_ci_excludes_one(monkeypatch, spread, lead) -> None:
+    _with_table(monkeypatch, spread=spread)
+    br = MR.build_market_research(_stock_db(), ticker="AAPL", session=S3, bars_loader=_loader(S3))["baseRates"]
+    s = br["summary"]
+    h5 = next(v for v in br["views"] if v["view"] == "move1")["horizons"]["5"]
+    assert h5["spread_ratio"] == spread and len(h5["spread_ci95"]) == 2
+    if lead:
+        assert lead in s and "the average outcome was not different from normal" in s
+        nums = {float(x) for x in re.findall(r"\d+\.?\d*", s)}
+        assert nums <= {float(h5["episodes"]), round(spread, 1), 5.0}
+    else:
+        assert "rose" in s or "rise" in s

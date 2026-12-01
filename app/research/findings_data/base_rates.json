@@ -4,7 +4,7 @@
  "dataset": "pit_v4",
  "dataset_hash": "02c70098414e",
  "holdout_start": "2026-05-28",
- "built_at": "2026-12-01T07:45:52+00:00",
+ "built_at": "2026-12-01T08:15:32+00:00",
  "horizons": [
   1,
   5,
@@ -85,6 +85,7 @@
  "cells": 404,
  "cells_with_enough_episodes": 80,
  "cells_differ_from_normal": 0,
+ "cells_spread_differs": 65,
  "trials": 404,
  "stability_rule": "differs from normal only if the CI excludes 0 on the same side in both halves"
 }
