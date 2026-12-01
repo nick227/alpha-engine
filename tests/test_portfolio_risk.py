@@ -19,10 +19,11 @@ from app.internal_read_v1 import portfolio_risk as PRK
 from tests.test_range_shadow import _patch, _with_etfs
 
 SESSION = "2026-11-27"
-CONSTS = {"method": "portfolio_range/C-market/v1", "z10": -1.2, "z90": 1.25, "portfolios": 187000,
+CONSTS = {"method": "portfolio_range/C-market-sym/v1", "q80_abs": 1.04, "z10": -1.04, "z90": 1.04, "portfolios": 187000,
           "sample_window": ["2025-05-29", "2026-05-20"], "dataset": "pit_v4", "dataset_hash": "x", "as_of": "2026-05-20",
-          "selected": "C chosen after comparing A, B, C on the same test dates", "coverage80": 0.769,
-          "vix_high_at_forecast": 0.778, "vix_low_at_forecast": 0.761, "big_move": 0.684, "test_dates": 187,
+          "selected": "C chosen after comparing A, B, C on the same test dates", "coverage80": 0.779,
+          "vix_high_at_forecast": 0.784, "vix_low_at_forecast": 0.774, "big_move": 0.694, "test_dates": 187,
+          "down_weeks": 0.805, "up_weeks": 0.758,
           "computed_at": "2026-12-01T08:00:00+00:00"}
 BANNED = re.compile(r"\b(buy|sell|bullish|bearish|target|outperform|underperform|should)\b", re.I)
 
@@ -58,7 +59,7 @@ def test_page_shows_the_five_outputs_and_details_hold_the_rest(db: str) -> None:
     assert out["contract"] == "alpha-engine-portfolio-risk/v1" and out["asOfSession"] == SESSION
     page = out["page"]
     assert set(page) == {"normalWeek", "positions", "concentration", "marketBackdrop", "honestyLine"}
-    assert page["honestyLine"] == ("Portfolio ranges like this held about 77% of the time in testing "
+    assert page["honestyLine"] == ("Portfolio ranges like this held about 78% of the time in testing "
                                    "(fewer in sharp market drops).")
     d = out["details"]
     assert {u["ticker"] for u in d["uncovered"]} == {"SPY"} and d["uncovered"][0]["inPortfolioRisk"]
@@ -105,8 +106,9 @@ def test_risk_maths_single_stock_equals_its_own_market_range(db: str) -> None:
     conn.close()
     sp = math.sqrt(beta ** 2 * (vix_prev / 100 / math.sqrt(252)) ** 2 + idio ** 2)
     assert port["sigmaDaily"] == pytest.approx(sp, rel=1e-9)
-    assert port["range80"]["lowerPct"] == pytest.approx(CONSTS["z10"] * sp * math.sqrt(5), rel=1e-9)
-    assert port["range80"]["upperPct"] == pytest.approx(CONSTS["z90"] * sp * math.sqrt(5), rel=1e-9)
+    assert port["range80"]["lowerPct"] == pytest.approx(-CONSTS["q80_abs"] * sp * math.sqrt(5), rel=1e-9)
+    assert port["range80"]["upperPct"] == pytest.approx(CONSTS["q80_abs"] * sp * math.sqrt(5), rel=1e-9)
+    assert port["range80"]["upperPct"] == pytest.approx(-port["range80"]["lowerPct"])        # symmetric: no drift
 
 
 def test_concentration_flags_risk_far_above_value(db: str) -> None:
@@ -125,7 +127,7 @@ def test_summary_states_only_numbers_in_the_response_and_no_recommendation_words
     out = _run(db, positions)
     s, page = out["summary"], out["page"]
     assert 2 <= len(re.findall(r"[.!?](\s|$)", s)) <= 4
-    allowed = {round(page["normalWeek"]["halfWidthDollars"]), 80.0, round(page["marketBackdrop"]["vixClose"], 1), 77.0}
+    allowed = {round(page["normalWeek"]["halfWidthDollars"]), 80.0, round(page["marketBackdrop"]["vixClose"], 1), 78.0}
     for c in page["concentration"]:
         allowed |= {round(c["valueShare"] * 100), round(c["riskShare"] * 100)}
     for n in _numbers(s):
@@ -168,5 +170,5 @@ def test_default_session_is_the_latest_stored_market_session(db: str) -> None:
 
 def test_the_shipped_findings_file_documents_the_constants() -> None:
     c = PRK.__dict__["_constants"]()
-    assert c is not None and c["method"] == "portfolio_range/C-market/v1"
-    assert c["z10"] < 0 < c["z90"] and c["as_of"] < "2026-05-28" and "comparing" in c["selected"]
+    assert c is not None and c["method"] == "portfolio_range/C-market-sym/v1"
+    assert c["q80_abs"] > 0 and c["z10"] == -c["z90"] and c["as_of"] < "2026-05-28" and "comparing" in c["selected"]

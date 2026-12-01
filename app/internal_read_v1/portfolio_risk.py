@@ -14,7 +14,7 @@ and excluded tickers, reliability with n and as-of, market state, the directiona
 Portfolio range: method C (docs/research/2026-12-01-portfolio-range.md). Daily portfolio volatility
 sigma_p = sqrt(beta_p^2 * VIXd^2 + sum w_i^2 idio_i^2), beta_p = sum w_i beta_i, VIXd = previous-session VIX / 100 /
 sqrt(252), beta_i / idio_i against SPY over the 63 sessions ending at the session (min 40 returns). The 80% range
-is [z10, z90] * sigma_p * sqrt(5), with z10 / z90 the FIXED constants in the findings file
+is +-q * sigma_p * sqrt(5) (symmetric: no drift), with q the FIXED constant in the findings file
 (`portfolio_range_corrections.constants`), changed only by rerunning the lab check with a report.
 Risk contribution of i: (w_i beta_i beta_p VIXd^2 + w_i^2 idio_i^2) / sigma_p^2 (sums to 1).
 Any ticker with 63 sessions of stored bars takes part in the portfolio maths; only tickers with a v2 forecast get a
@@ -78,11 +78,12 @@ def _constants() -> dict[str, Any] | None:
 
     f = load() or {}
     corr = f.get("portfolio_range_corrections") or {}
-    c, perf = corr.get("constants"), corr.get("C_market")
+    c, perf = corr.get("constants"), corr.get("C_sym")
     if not c or not perf:
         return None
     return {**c, "coverage80": perf["coverage80"], "vix_high_at_forecast": perf.get("vix_high_at_forecast"),
             "vix_low_at_forecast": perf.get("vix_low_at_forecast"), "big_move": perf.get("big_move"),
+            "down_weeks": perf.get("down_weeks"), "up_weeks": perf.get("up_weeks"),
             "test_dates": corr.get("test_dates"), "computed_at": corr.get("computed_at")}
 
 
@@ -183,7 +184,8 @@ def build_portfolio_risk(conn: sqlite3.Connection, positions: list[tuple[str, fl
         bp = float(w @ b)
         var = bp ** 2 * vixd ** 2 + float((w ** 2) @ (idio ** 2))
         sp = math.sqrt(var)
-        lo, hi = consts["z10"] * sp * math.sqrt(5), consts["z90"] * sp * math.sqrt(5)
+        q = consts["q80_abs"]                              # symmetric: the range carries no drift
+        lo, hi = -q * sp * math.sqrt(5), q * sp * math.sqrt(5)
         rc = (w * b * bp * vixd ** 2 + w ** 2 * idio ** 2) / var
         contributions = [{"ticker": r["ticker"], "valueShare": float(wi), "riskShare": float(ri),
                           "flag": bool(ri > RISK_FLAG_RATIO * wi)} for r, wi, ri in zip(inc, w, rc)]
@@ -209,8 +211,9 @@ def build_portfolio_risk(conn: sqlite3.Connection, positions: list[tuple[str, fl
             "coverage80": consts["coverage80"], "target": 0.80, "n": consts["portfolios"],
             "testDates": consts["test_dates"], "byMarketState": {"vixHighAtForecast": consts["vix_high_at_forecast"],
                                                                  "vixLowAtForecast": consts["vix_low_at_forecast"],
-                                                                 "bigMoveWeeksInHindsight": consts["big_move"]},
-            "constants": {"z10": consts["z10"], "z90": consts["z90"], "asOf": consts["as_of"],
+                                                                 "bigMoveWeeksInHindsight": consts["big_move"],
+                                                                 "downWeeks": consts["down_weeks"], "upWeeks": consts["up_weeks"]},
+            "constants": {"q80Abs": consts["q80_abs"], "symmetric": True, "asOf": consts["as_of"],
                           "sampleWindow": consts["sample_window"], "dataset": consts["dataset"]},
             "computedAt": consts["computed_at"],
             "evidence": "historical simulation on random 5-15 stock portfolios (survivorship-free panel)",

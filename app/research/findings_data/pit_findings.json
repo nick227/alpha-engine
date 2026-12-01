@@ -1458,7 +1458,11 @@
    "by_year": {
     "2025": 0.7231149425287355,
     "2026": 0.6931100000000002
-   }
+   },
+   "down_weeks": 0.7131158965781588,
+   "up_weeks": 0.7019106891562444,
+   "below_range": 0.1320802139037433,
+   "above_range": 0.16085026737967914
   },
   "B_pooled": {
    "coverage80": 0.7108823529411765,
@@ -1473,7 +1477,11 @@
    "by_year": {
     "2025": 0.6994367816091954,
     "2026": 0.72084
-   }
+   },
+   "down_weeks": 0.680813994006551,
+   "up_weeks": 0.7365369750064417,
+   "below_range": 0.146951871657754,
+   "above_range": 0.1421657754010695
   },
   "C_market": {
    "coverage80": 0.7690106951871658,
@@ -1488,12 +1496,43 @@
    "by_year": {
     "2025": 0.7648275862068966,
     "2026": 0.7726500000000002
-   }
+   },
+   "down_weeks": 0.7341975050526169,
+   "up_weeks": 0.7987136542921135,
+   "below_range": 0.12237433155080214,
+   "above_range": 0.10861497326203208
   },
-  "constants": {
-   "method": "portfolio_range/C-market/v1",
+  "C_sym": {
+   "coverage80": 0.7791657754010696,
+   "calm": 0.8633617021276598,
+   "big_move": 0.6940645161290324,
+   "vix_high_at_forecast": 0.7843010752688173,
+   "vix_low_at_forecast": 0.7740851063829787,
+   "interval_score": 0.11796357284725881,
+   "median_width": 0.07141302246533263,
+   "score_vs_A": -0.0014245370138464457,
+   "t_vs_A": -1.9310496300182514,
+   "by_year": {
+    "2025": 0.7800344827586206,
+    "2026": 0.77841
+   },
+   "down_weeks": 0.8044695333008107,
+   "up_weeks": 0.7575763581947556,
+   "below_range": 0.09002139037433154,
+   "above_range": 0.13081283422459894
+  },
+  "asymmetric_constants_reference": {
    "z10": -0.9133041612626271,
    "z90": 1.1406428992411344,
+   "mean_z": 0.11685154175192794,
+   "note": "not served: z90 > |z10| embeds the sample's upward drift"
+  },
+  "constants": {
+   "method": "portfolio_range/C-market-sym/v1",
+   "q80_abs": 1.037677201622924,
+   "z10": -1.037677201622924,
+   "z90": 1.037677201622924,
+   "symmetric": true,
    "portfolios": 246000,
    "sample_window": [
     "2025-05-29",
@@ -1502,8 +1541,8 @@
    "dataset": "pit_v4",
    "dataset_hash": "02c70098414e",
    "as_of": "2026-05-20",
-   "selected": "C chosen over A (as specified) and B after comparing them on the same test dates (interval score and coverage); the selection used those dates"
+   "selected": "C chosen over A (as specified) and B after comparing them on the same test dates (interval score and coverage); the selection used those dates. Then made symmetric (80th percentile of |standardized moves|) so the range carries no drift"
   },
-  "computed_at": "2026-12-01T07:35:57+00:00"
+  "computed_at": "2026-12-01T08:35:59+00:00"
  }
 }

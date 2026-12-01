@@ -6,6 +6,7 @@ dates only. Point in time: a portfolio formed at session j is used for calibrati
 
   A  v2       sigma_p = sqrt(s'Rs) (v2 sigma x Ledoit-Wolf correlation); z = v2's pooled stock z10/z90 (as built)
   B  pooled   same sigma_p; z = pooled z10/z90 of past PORTFOLIO outcomes ret / (sigma_p sqrt 5)
+  C_sym       as C, but symmetric: +-q, q = 80th percentile of past |ret / (sigma_p sqrt 5)| (no drift in the range)
   C  market   sigma_p = sqrt(beta_p^2 VIXd^2 + sum w_i^2 idio_i^2) (beta_p = w.beta63, VIXd = VIX / 100 / sqrt 252,
               prior-session VIX), z pooled from past portfolio outcomes as in B
 
@@ -90,11 +91,14 @@ def main() -> int:
             continue
         qb = np.quantile(past.za, [0.1, 0.9])
         qc = np.quantile(past.zc, [0.1, 0.9])
-        for m, sp, q in (("A_v2", cur.sp_a, qa), ("B_pooled", cur.sp_a, qb), ("C_market", cur.sp_c, qc)):
+        qs = float(np.quantile(past.zc.abs(), 0.8))                # symmetric: 80% of |standardized moves|
+        for m, sp, q in (("A_v2", cur.sp_a, qa), ("B_pooled", cur.sp_a, qb), ("C_market", cur.sp_c, qc),
+                         ("C_sym", cur.sp_c, (-qs, qs))):
             lo, hi = q[0] * sp * math.sqrt(5), q[1] * sp * math.sqrt(5)
             score = (hi - lo) + (2 / ALPHA) * ((lo - cur.ret).clip(lower=0) + (cur.ret - hi).clip(lower=0))
             out.append(pd.DataFrame({"d": d, "m": m, "inside": (cur.ret >= lo) & (cur.ret <= hi),
-                                     "score": score, "width": hi - lo, "mkt": cur.mkt, "vix": vix.iloc[i]}))
+                                     "score": score, "width": hi - lo, "mkt": cur.mkt, "vix": vix.iloc[i],
+                                     "down": cur.ret < 0, "below": cur.ret < lo, "above": cur.ret > hi}))
     r = pd.concat(out, ignore_index=True)
     per = r.groupby(["m", "d"]).agg(inside=("inside", "mean"), score=("score", "mean"), width=("width", "median"),
                                     mkt=("mkt", "first"), vix=("vix", "first")).reset_index()
@@ -102,6 +106,7 @@ def main() -> int:
     med = per[per.m == "A_v2"].mkt.abs().median()
     res = {"dataset": a.dataset, "test_dates": int(per.d.nunique()), "portfolios_per_date": a.n, "holdout_opened": False}
     base = per[per.m == "A_v2"].set_index("d").score
+    rows_by_m = {m: g for m, g in r.groupby("m")}
     for m, g in per.groupby("m"):
         g = g.set_index("d")
         big = g.mkt.abs() > med
@@ -112,17 +117,25 @@ def main() -> int:
                   "vix_high_at_forecast": float(g.inside[g.vix > vmed].mean()),
                   "vix_low_at_forecast": float(g.inside[g.vix <= vmed].mean()), "interval_score": float(g.score.mean()),
                   "median_width": float(g.width.median()), "score_vs_A": float(diff.mean()), "t_vs_A": float(t),
-                  "by_year": {y: float(x.inside.mean()) for y, x in g.groupby(g.index.str[:4])}}
+                  "by_year": {y: float(x.inside.mean()) for y, x in g.groupby(g.index.str[:4])},
+                  "down_weeks": float(rows_by_m[m][rows_by_m[m].down].inside.mean()),
+                  "up_weeks": float(rows_by_m[m][~rows_by_m[m].down].inside.mean()),
+                  "below_range": float(rows_by_m[m].below.mean()), "above_range": float(rows_by_m[m].above.mean())}
     # Fixed calibration constants for the endpoint (method C), from EVERY random portfolio realized before the
     # locked holdout (formed at sessions <= holdout start - 5). Changed only by rerunning this check via the lab.
     last = pos[data.holdout_start] - 5
     cal = o[o.i <= last]
     z10, z90 = np.quantile(cal.zc, [0.10, 0.90])
-    res["constants"] = {"method": "portfolio_range/C-market/v1", "z10": float(z10), "z90": float(z90),
+    q80 = float(np.quantile(cal.zc.abs(), 0.80))
+    res["asymmetric_constants_reference"] = {"z10": float(z10), "z90": float(z90), "mean_z": float(cal.zc.mean()),
+                                             "note": "not served: z90 > |z10| embeds the sample's upward drift"}
+    res["constants"] = {"method": "portfolio_range/C-market-sym/v1", "q80_abs": q80, "z10": -q80, "z90": q80,
+                        "symmetric": True,
                         "portfolios": int(len(cal)), "sample_window": [cal.d.min(), cal.d.max()],
                         "dataset": a.dataset, "dataset_hash": manifest["content_sha256"][:12],
                         "as_of": cal.d.max(), "selected": "C chosen over A (as specified) and B after comparing "
-                        "them on the same test dates (interval score and coverage); the selection used those dates"}
+                        "them on the same test dates (interval score and coverage); the selection used those dates. "
+                        "Then made symmetric (80th percentile of |standardized moves|) so the range carries no drift"}
     from datetime import datetime, timezone
 
     res["computed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
