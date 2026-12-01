@@ -33,6 +33,7 @@ import yaml
 
 from app.research.evaluation import block_bootstrap_ci, holm, per_date, rank_ic, thin
 from app.research.pit_data import WAREHOUSE
+from app.research.pit_identity import read_bars
 
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "config" / "discovery_hypotheses.yaml"
@@ -53,7 +54,7 @@ def _panels(warehouse: Path) -> dict[str, pd.DataFrame]:
     conn = sqlite3.connect(f"file:{warehouse}?mode=ro", uri=True)
     try:
         cs = {r[0] for r in conn.execute("SELECT DISTINCT ticker FROM pit_tickers WHERE type = 'CS'")}
-        bars = pd.read_sql("SELECT d, ticker, h, l, c, v FROM pit_bars", conn)
+        bars = read_bars(conn, ["h", "l", "c", "v"])  # reused symbols split by company
     finally:
         conn.close()
     bars = bars[bars.ticker.isin(cs | {"SPY"})]

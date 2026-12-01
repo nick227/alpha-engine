@@ -1,0 +1,187 @@
+"""Ticker reuse: one symbol, two companies. pit.db stores bars by symbol, so a delisted company's ticker that
+is later given to another company would join two price histories into one series, with a fake move where they
+meet. This module finds candidate breaks in the bars, confirms the identity on each side with Polygon's
+point-in-time reference data (`/v3/reference/tickers?ticker=X&date=D`), and records confirmed breaks in
+`pit_identity_breaks`. Every research reader of pit_bars goes through `read_bars`, which renames the earlier
+company's rows to `X@<its last session>`, so features never span two companies.
+
+Candidates (per common-stock symbol, the only ones the universe draws from; consecutive stored bars d0 -> d1):
+  delisted   pit_tickers says the symbol was delisted on or after d0 and before d1 (it traded again later)
+  gap        d1 is at least GAP_SESSIONS market sessions after d0
+  jump       |close(d1) / close(d0)| >= JUMP or <= 1 / JUMP (split-adjusted bars, so not a split)
+Confirmation (`confirm`): the reference records at d0 and d1 differ in CIK (or, without CIKs, in name) ->
+split. Same identity -> kept as one series. No record at d0 (the earlier company is unknown to the reference
+data) -> split when the candidate is `delisted` or `gap` (conservative: a wrong split only costs warm-up history,
+a wrong join corrupts every feature that spans it); a `jump` alone is kept.
+
+    python -m app.research.pit_identity detect                # list candidates (no network)
+    python -m app.research.pit_identity confirm [--pace 12.5] # reference lookups; writes pit_identity_breaks
+    python -m app.research.pit_identity report
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import time
+from datetime import datetime, timezone
+from typing import Any, Iterable
+
+import numpy as np
+import pandas as pd
+
+GAP_SESSIONS = 20
+JUMP = 3.0
+SEP = "@"
+
+DDL = """
+CREATE TABLE IF NOT EXISTS pit_identity_breaks (
+    ticker TEXT NOT NULL, last_old TEXT NOT NULL, first_new TEXT NOT NULL, reasons TEXT NOT NULL,
+    old_cik TEXT, new_cik TEXT, old_name TEXT, new_name TEXT, decision TEXT NOT NULL, checked_at TEXT NOT NULL,
+    PRIMARY KEY (ticker, last_old));
+"""
+
+
+def detect(conn: sqlite3.Connection) -> pd.DataFrame:
+    """Candidate breaks: one row per (ticker, last_old, first_new) with the reasons that flagged it."""
+    bars = pd.read_sql("SELECT d, ticker, c FROM pit_bars WHERE ticker IN "
+                       "(SELECT ticker FROM pit_tickers WHERE type = 'CS') ORDER BY ticker, d", conn)
+    sessions = pd.Index(sorted(bars.d.unique()))
+    bars["si"] = sessions.get_indexer(bars.d)
+    g = bars.groupby("ticker", sort=False)
+    prev_d, prev_si, prev_c = g.d.shift(1), g.si.shift(1), g.c.shift(1)
+    out = pd.DataFrame({"ticker": bars.ticker, "last_old": prev_d, "first_new": bars.d,
+                        "gap": (bars.si - prev_si) >= GAP_SESSIONS,
+                        "jump": ((bars.c / prev_c) >= JUMP) | ((bars.c / prev_c) <= 1 / JUMP)})
+    out["delisted"] = False
+    dl = dict(conn.execute("SELECT ticker, substr(delisted_utc, 1, 10) FROM pit_tickers "
+                           "WHERE delisted_utc IS NOT NULL AND delisted_utc <> ''").fetchall())
+    if dl:
+        when = out.ticker.map(dl)
+        out["delisted"] = when.notna() & (when >= out.last_old) & (when < out.first_new)
+    flags = out[["delisted", "gap", "jump"]]
+    out = out[prev_d.notna() & flags.any(axis=1)].copy()
+    out["reasons"] = out[["delisted", "gap", "jump"]].apply(lambda r: ",".join(k for k in r.index if r[k]), axis=1)
+    return out[["ticker", "last_old", "first_new", "reasons"]].reset_index(drop=True)
+
+
+def _reference(key: str, ticker: str, day: str) -> dict[str, Any] | None:
+    from app.research import pit_data as P
+
+    page = P._get(f"{P.BASE}/v3/reference/tickers?ticker={ticker}&date={day}&limit=5", key, retries=3)
+    res = [r for r in page.get("results") or [] if r.get("ticker") == ticker]
+    return res[0] if res else None
+
+
+def decide(cands: str, old: dict[str, Any] | None, new: dict[str, Any] | None) -> str:
+    reasons = set(cands.split(","))
+    if old and new:
+        if old.get("cik") and new.get("cik"):
+            return "split" if old["cik"] != new["cik"] else "same"
+        return "split" if (old.get("name") or "").lower() != (new.get("name") or "").lower() else "same"
+    if reasons & {"delisted", "gap"}:
+        return "split"                           # earlier company unknown: never join across a long break
+    return "same"
+
+
+def confirm(conn: sqlite3.Connection, key: str, *, pace: float = 12.5, log=print) -> dict[str, int]:
+    conn.executescript(DDL)
+    cands = detect(conn)
+    done = {(t, d) for t, d in conn.execute("SELECT ticker, last_old FROM pit_identity_breaks")}
+    counts: dict[str, int] = {}
+    todo = [r for r in cands.itertuples(index=False) if (r.ticker, r.last_old) not in done]
+    for k, r in enumerate(todo):
+        old, new = _reference(key, r.ticker, r.last_old), _reference(key, r.ticker, r.first_new)
+        time.sleep(pace)
+        dec = decide(r.reasons, old, new)
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO pit_identity_breaks VALUES (?,?,?,?,?,?,?,?,?,?)",
+                         (r.ticker, r.last_old, r.first_new, r.reasons, (old or {}).get("cik"), (new or {}).get("cik"),
+                          (old or {}).get("name"), (new or {}).get("name"), dec,
+                          datetime.now(timezone.utc).isoformat()))
+        counts[dec] = counts.get(dec, 0) + 1
+        if k % 25 == 0:
+            log(json.dumps({"checked": f"{k + 1}/{len(todo)}", **counts}))
+    return counts
+
+
+def splits(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """{ticker: sorted last_old dates of confirmed splits}; empty if the check was never run."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'pit_identity_breaks'").fetchone():
+        return {}
+    out: dict[str, list[str]] = {}
+    for t, d in conn.execute("SELECT ticker, last_old FROM pit_identity_breaks WHERE decision = 'split' "
+                             "ORDER BY ticker, last_old"):
+        out.setdefault(t, []).append(d)
+    return out
+
+
+def identity(ticker: pd.Series, d: pd.Series, cuts: dict[str, list[str]]) -> pd.Series:
+    """Identity per bar: the symbol, or `symbol@last_old` for rows of an earlier company (d <= its last bar)."""
+    out = ticker.astype(object).copy()
+    for t, ends in cuts.items():
+        m = (ticker == t).to_numpy()
+        if not m.any():
+            continue
+        dd = d[m].to_numpy()
+        lab = np.array([t] * m.sum(), dtype=object)
+        for end in reversed(ends):              # earliest segment wins for the oldest rows
+            lab[dd <= end] = f"{t}{SEP}{end}"
+        out.loc[m] = lab
+    return out
+
+
+def base(name: str) -> str:
+    return name.split(SEP, 1)[0]
+
+
+def read_bars(conn: sqlite3.Connection, columns: Iterable[str], tickers: list[str] | None = None) -> pd.DataFrame:
+    """pit_bars with identity-split tickers. `tickers` may name split identities (`X@date`)."""
+    cols = ", ".join(["d", "ticker", *columns])
+    if tickers is None:
+        bars = pd.read_sql(f"SELECT {cols} FROM pit_bars", conn)
+    else:
+        bases = sorted({base(t) for t in tickers})
+        marks = ",".join("?" * len(bases))
+        bars = pd.read_sql(f"SELECT {cols} FROM pit_bars WHERE ticker IN ({marks})", conn, params=bases)
+    cuts = splits(conn)
+    if cuts:
+        bars["ticker"] = identity(bars.ticker, bars.d, cuts)
+    if tickers is not None:
+        bars = bars[bars.ticker.isin(set(tickers))]
+    return bars
+
+
+def report(conn: sqlite3.Connection) -> dict[str, Any]:
+    cands = detect(conn)
+    out: dict[str, Any] = {"candidates": int(len(cands)),
+                           "by_reason": cands.reasons.value_counts().to_dict()}
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'pit_identity_breaks'").fetchone():
+        out["decisions"] = dict(conn.execute("SELECT decision, COUNT(*) FROM pit_identity_breaks GROUP BY 1"))
+        out["splits"] = [dict(zip(("ticker", "last_old", "first_new", "reasons", "old_name", "new_name"), r))
+                         for r in conn.execute("SELECT ticker, last_old, first_new, reasons, old_name, new_name "
+                                               "FROM pit_identity_breaks WHERE decision = 'split' ORDER BY ticker")]
+    return out
+
+
+def main() -> int:
+    from app.research import pit_data as P
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["detect", "confirm", "report"])
+    ap.add_argument("--pace", type=float, default=P.PACE_SECONDS)
+    a = ap.parse_args()
+    conn = sqlite3.connect(str(P.WAREHOUSE), timeout=60)
+    if a.cmd == "detect":
+        c = detect(conn)
+        print(c.reasons.value_counts().to_string())
+        print(c.head(40).to_string())
+    elif a.cmd == "confirm":
+        print(json.dumps(confirm(conn, P._key(), pace=a.pace, log=lambda m: print(m, flush=True))))
+    else:
+        print(json.dumps(report(conn), indent=1, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

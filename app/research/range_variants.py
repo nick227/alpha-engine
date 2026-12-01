@@ -19,6 +19,7 @@ import pandas as pd
 from app.forecast import price_range as P
 from app.research.pit_data import WAREHOUSE
 from app.research.pit_features import OUT as PANEL
+from app.research.pit_identity import read_bars
 
 ALPHA = 0.2
 
@@ -27,7 +28,7 @@ def run() -> dict:
     conn = sqlite3.connect(f"file:{WAREHOUSE}?mode=ro", uri=True)
     panel = pd.read_pickle(PANEL)[["d", "ticker"]]
     members = panel.groupby("d").ticker.apply(set).to_dict()
-    bars = pd.read_sql("SELECT d, ticker, c FROM pit_bars", conn)
+    bars = read_bars(conn, ["c"])  # reused symbols split by company
     closes = bars[bars.ticker.isin(set(panel.ticker))].pivot(index="d", columns="ticker", values="c").sort_index()
     dates, m = list(closes.index), closes.values
     rets, s63 = P.daily_vol(m)

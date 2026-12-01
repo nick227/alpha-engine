@@ -38,8 +38,10 @@ FEATURES = ["r1", "r5", "r21", "r63", "r126", "mom_12_1", "vol21", "vol63", "bet
 
 def load_panels(conn: sqlite3.Connection) -> dict[str, pd.DataFrame]:
     cs = {r[0] for r in conn.execute("SELECT DISTINCT ticker FROM pit_tickers WHERE type = 'CS'")}
-    bars = pd.read_sql("SELECT d, ticker, o, h, l, c, v FROM pit_bars", conn)
-    keep = bars[bars.ticker.isin(cs | {"SPY"})]
+    from app.research.pit_identity import base, read_bars
+
+    bars = read_bars(conn, ["o", "h", "l", "c", "v"])          # reused symbols split by company (pit_identity)
+    keep = bars[bars.ticker.map(base).isin(cs | {"SPY"})]
     panels = {k: keep.pivot(index="d", columns="ticker", values=k).sort_index() for k in ("o", "h", "l", "c", "v")}
     return panels
 
@@ -114,8 +116,9 @@ KEYS = ["d", "ticker"]
 
 
 def _closes(conn: sqlite3.Connection, tickers: list[str]) -> pd.DataFrame:
-    marks = ",".join("?" * len(tickers))
-    bars = pd.read_sql(f"SELECT d, ticker, c FROM pit_bars WHERE ticker IN ({marks})", conn, params=tickers)
+    from app.research.pit_identity import read_bars
+
+    bars = read_bars(conn, ["c"], tickers)
     return bars.pivot(index="d", columns="ticker", values="c").sort_index()
 
 
@@ -164,8 +167,9 @@ def ohlc_vols(conn: sqlite3.Connection, tickers: list[str], sessions: list[str])
     Every window ends at the row's own session: no future data."""
     from app.forecast import price_range as PR
 
-    marks = ",".join("?" * len(tickers))
-    bars = pd.read_sql(f"SELECT d, ticker, o, h, l, c FROM pit_bars WHERE ticker IN ({marks})", conn, params=tickers)
+    from app.research.pit_identity import read_bars
+
+    bars = read_bars(conn, ["o", "h", "l", "c"], tickers)
     P = {k: bars.pivot(index="d", columns="ticker", values=k).reindex(index=sessions, columns=tickers) for k in "ohlc"}
     o, h, l, c = (np.log(P[k].where(P[k] > 0)) for k in "ohlc")
     cc = c - c.shift(1)
@@ -245,6 +249,9 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
     conn = sqlite3.connect(f"file:{warehouse}?mode=ro", uri=True)
     sessions = [r[0] for r in conn.execute("SELECT DISTINCT d FROM pit_bars ORDER BY d")]
     pos = {d: i for i, d in enumerate(sessions)}
+    from app.research.pit_identity import splits as _identity_splits
+
+    identity_splits = {t: ends for t, ends in _identity_splits(conn).items()}
 
     # cross-asset returns: market-wide, known at each session's close
     xa_ids = [e["id"] for e in reg["series"]["cross_asset"]["entries"]]
@@ -333,6 +340,9 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
         "code": _commit(), "registry": {"path": str(reg_path), "sha256": _sha256(reg_path), "version": reg.get("version")},
         "inputs": inputs, "universe": {"top_by_median_dollar_volume": top, "min_close": 5, "min_history_sessions": 60,
                                        "survivorship_free": True},
+        "identity_splits": {"symbols": len(identity_splits),
+                            "segments": sum(len(v) for v in identity_splits.values()),
+                            "rule": "pit_identity: reused symbols split at confirmed identity changes"},
         "adjustment_basis": "pit.db: split-adjusted, not dividend-adjusted; feature_snapshot: yfinance split+dividend",
         "knowable_rules": {"bars": "session_close", "fred": "ALFRED realtime_start, used from the next session",
                            "feature_snapshot": "close of as_of_date"},
