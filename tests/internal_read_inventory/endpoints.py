@@ -407,6 +407,8 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_console_ml", "GET", "/api/console/ml", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_tasks", "GET", "/api/console/tasks", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_task", "GET", "/api/console/tasks/{task_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_market_data_core", "GET", "/api/market-data/core", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_market_data_observations", "GET", "/api/market-data/observations", "api_smoke", "minimal_empty", "allowed", "normal"),
 )
 
 
