@@ -88,7 +88,7 @@ def test_http_read_validates_scope_and_serves_existing_calculator(monkeypatch):
     with TestClient(app) as client:
         response = client.get('/api/market/research-context', params={'ticker': 'AAPL', 'session': rows[-1][0]})
         assert response.status_code == 200
-        assert response.json()['contract'] == 'alpha-engine-market-research/v1.1'
+        assert response.json()['contract'] == 'alpha-engine-market-research/v1.2'
         assert response.json()['metrics']['entry_price'] == rows[-1][4]
         assert client.get('/api/market/research-context', params={'ticker': 'AAPL', 'session': 'invalid'}).status_code == 422
         assert client.get('/api/market/research-context', params={'ticker': 'UNKNOWN', 'session': rows[-1][0]}).status_code == 404
