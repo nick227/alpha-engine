@@ -1,0 +1,14 @@
+id: mkt_twopart_ridge_range21
+hypothesis: Letting the training folds weigh the two-part volatility against v2 together with the market-state inputs beats v2.
+family: market_vol_scale
+inputs:
+- log(mac_VIXCLS / mac_VXVCLS)
+- log((mac_VIXCLS / 1587.45) / mkt_rv252)
+- log(mkt_rv21 / mkt_rv252)
+- log(sqrt(coalesce(beta63, 1) * coalesce(beta63, 1) * (mac_VIXCLS / 1587.45) * (mac_VIXCLS / 1587.45) + coalesce(idio63, sigma_v2) * coalesce(idio63,
+  sigma_v2)) / sigma_v2)
+target: range_21s
+method: ridge
+baseline: price_range_v2
+horizon: 21
+lane: macro

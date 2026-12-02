@@ -1,0 +1,12 @@
+id: state_menu_range5
+hypothesis: The base-rate menu dimensions (today's move, volatility relative to the stock's own history, distance from the 126-session high) scale
+  v2's range to the situation.
+family: state_v2
+inputs:
+- abs(r1 / sigma_v2)
+- zscore(sigma_v2, 252)
+- dist_high126
+target: range_5s
+method: ridge
+baseline: price_range_v2
+horizon: 5

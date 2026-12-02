@@ -1,0 +1,9 @@
+id: attn_pv_spike_bigmove5
+hypothesis: Stocks with unusual Wikipedia attention are more likely to make a move beyond 2 sigma over the next 5 sessions.
+family: attention
+inputs:
+- zscore(wiki_pv, 60)
+target: bigmove_5s
+method: ridge
+baseline: base_rate
+horizon: 5

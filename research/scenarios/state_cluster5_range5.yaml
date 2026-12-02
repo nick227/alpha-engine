@@ -1,0 +1,10 @@
+id: state_cluster5_range5
+hypothesis: Clustering over the last week as well as the last day scales v2's range.
+family: state_v2
+inputs:
+- abs(r1 / sigma_v2)
+- abs(r5 / (sigma_v2 * 2.2360679775))
+target: range_5s
+method: ridge
+baseline: price_range_v2
+horizon: 5

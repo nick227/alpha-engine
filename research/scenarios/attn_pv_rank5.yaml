@@ -1,0 +1,9 @@
+id: attn_pv_rank5
+hypothesis: Attention-driven buying pushes high-attention stocks above fair value, so they underperform the cross-section over the next 5 sessions (Barber-Odean attention effect).
+family: attention
+inputs:
+- rank_within_day(zscore(wiki_pv, 60))
+target: rank_5s
+method: ridge
+baseline: zero
+horizon: 5

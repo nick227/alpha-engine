@@ -15,7 +15,7 @@ Criticality = Literal["critical", "high", "normal"]
 @dataclass(frozen=True, slots=True)
 class EndpointSpec:
     id: str
-    method: Literal["GET"]
+    method: Literal["GET", "POST"]
     path_template: str
     lane: Lane
     scenario: ScenarioName
@@ -407,9 +407,17 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_console_ml", "GET", "/api/console/ml", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_tasks", "GET", "/api/console/tasks", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_task", "GET", "/api/console/tasks/{task_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_market_data_core", "GET", "/api/market-data/core", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_market_data_observations", "GET", "/api/market-data/observations", "api_smoke", "minimal_empty", "allowed", "normal"),
+    # POST routes (registered so the inventory covers every method; smoke lanes exercise GET only)
+    EndpointSpec("api_pipeline_run", "POST", "/api/pipeline/run", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_research_publish", "POST", "/api/research/publications", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_console_task_run", "POST", "/api/console/tasks/{task_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_portfolio_risk", "POST", "/api/portfolio/risk", "api_smoke", "minimal_empty", "allowed", "high"),
 )
 
 
 ENDPOINTS_BY_ID: dict[str, EndpointSpec] = {ep.id: ep for ep in ENDPOINTS}
-REGISTERED_GET_PATHS: set[str] = {ep.path_template for ep in ENDPOINTS}
+REGISTERED_GET_PATHS: set[str] = {ep.path_template for ep in ENDPOINTS if ep.method == "GET"}
+REGISTERED_POST_PATHS: set[str] = {ep.path_template for ep in ENDPOINTS if ep.method == "POST"}
 

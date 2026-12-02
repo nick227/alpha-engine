@@ -1,0 +1,10 @@
+id: vol_v2check_range21
+hypothesis: 'Sanity check: price_range/v2''s own sigma as a scale input reproduces the baseline exactly.'
+family: vol_estimators
+inputs:
+- sigma_v2
+target: range_21s
+method: scale
+baseline: price_range_v2
+horizon: 21
+lane: any

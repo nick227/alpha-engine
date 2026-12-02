@@ -127,6 +127,7 @@ def test_nothing_after_the_cut_changes_any_feature_on_or_before_it(tmp_path: Pat
     a = base[base.d <= cut].set_index(F.KEYS).sort_index()
     b = shocked[shocked.d <= cut].set_index(F.KEYS).sort_index()
     assert a.index.equals(b.index)                   # same point-in-time universe
+    assert {"mkt_rv21", "mkt_rv63", "mkt_rv252"} <= set(m["features"])        # index realized vol: covered too
     pd.testing.assert_frame_equal(a[m["features"]], b[m["features"]])
     # labels look forward by design; they are unchanged only where the whole window ends by the cut
     pos = {d: i for i, d in enumerate(SESSIONS)}
@@ -181,3 +182,67 @@ def test_registry_lists_each_series_once_and_every_definition_exists() -> None:
         assert feat in members[fam], n
     for q, defs in reg["quantities"].items():         # a quantity group exists only where definitions differ
         assert len({d["definition"] for d in defs}) == len(defs), q
+
+
+def test_ohlc_volatility_estimators_match_closed_forms(tmp_path: Path) -> None:
+    import math as m
+
+    conn = sqlite3.connect(tmp_path / "p.db")
+    conn.execute("CREATE TABLE pit_bars (d TEXT, ticker TEXT, o REAL, h REAL, l REAL, c REAL, v REAL, vw REAL, n INTEGER)")
+    sessions = SESSIONS[:200]
+    rows = []
+    for i, d in enumerate(sessions):               # flat open/close, high/low +-1%: no close-to-close movement
+        rows.append((d, "A", 100.0, 101.0, 99.0, 100.0, 1, 1, 1))
+        rows.append((d, "B", 100.0, 100.0, 100.0, 100.0 * (1.01 if i % 2 else 1.0), 1, 1, 1))  # gaps only
+    conn.executemany("INSERT INTO pit_bars VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    v = F.ohlc_vols(conn, ["A", "B"], sessions)
+    last = sessions[-1]
+    pk = m.sqrt(m.log(101 / 99) ** 2 / (4 * m.log(2)))
+    assert v["vol_pk"].loc[last, "A"] == pytest.approx(pk) and v["vol_cc"].loc[last, "A"] == pytest.approx(0.0)
+    assert v["vol_gk"].loc[last, "A"] == pytest.approx(m.sqrt(0.5 * m.log(101 / 99) ** 2))
+    # B only moves between sessions: range estimators see nothing, close-to-close and Yang-Zhang see the gaps
+    assert v["vol_pk"].loc[last, "B"] == pytest.approx(0.0) and v["vol_cc"].loc[last, "B"] > 0.005
+    assert v["vol_yz"].loc[last, "B"] > 0.005
+    assert v["vol_cc"].loc[sessions[30], "A"] != v["vol_cc"].loc[sessions[30], "A"]   # NaN before 40 observations
+
+
+def test_per_stock_and_per_industry_series_join_on_their_own_keys_without_look_ahead(tmp_path: Path) -> None:
+    reg = O.registry()
+    reg["series"]["entity_series"] = [
+        {"id": "views", "column": "views", "entity": "ticker", "strict": False},
+        {"id": "ind_heat", "column": "ind_heat", "entity": "industry", "strict": True},
+        {"id": "ape", "column": "ape", "entity": "ticker", "strict": True, "join": False}]
+    reg_path = tmp_path / "reg.yaml"
+    reg_path.write_text(yaml.safe_dump(reg))
+    obs = _obs(tmp_path / "obs.db")
+    conn = sqlite3.connect(obs)
+    conn.execute("CREATE TABLE ticker_attributes (ticker TEXT PRIMARY KEY, sic_code TEXT, sic_description TEXT, "
+                 "industry TEXT, as_of TEXT, fetched_at TEXT, status TEXT NOT NULL)")
+    conn.executemany("INSERT INTO ticker_attributes VALUES (?, '', '', ?, '', '', 'ok')",
+                     [(t, "tech" if i % 2 else "banks") for i, t in enumerate(CS)])
+    cut = SESSIONS[150]
+    rows = []
+    for k, d in enumerate(SESSIONS):
+        nxt = SESSIONS[k + 1] if k + 1 < len(SESSIONS) else d
+        rows.append(("views", CS[1], d, nxt, float(k), "v", "{}"))           # day d, published at the next session
+        rows.append(("ind_heat", "tech", d, d, 1000.0 + k, "v", "{}"))
+        rows.append(("ape", CS[1], d, d, 1.0, "v", "{}"))
+        if d > cut:                                                            # late revisions of early values
+            rows.append(("views", CS[1], SESSIONS[10], d, 9e9, f"late{k}", "{}"))
+    O.upsert(conn, rows)
+    conn.commit()
+    conn.close()
+    m = F.build_dataset(top=30, warehouse=_pit(tmp_path / "pit.db"), observations=obs, out_dir=tmp_path / "ds",
+                        name="t", registry_path=reg_path)
+    df, _ = F.load_dataset("t", tmp_path / "ds")
+    assert {"industry", "views", "ind_heat"} <= set(m["entity_columns"])
+    assert "ape" not in m["entity_columns"]                                  # join: false = collected, not joined
+    pos = {d: i for i, d in enumerate(SESSIONS)}
+    s1 = df[df.ticker == CS[1]].set_index("d")
+    early = [d for d in s1.index if d <= cut]
+    assert all(s1.loc[d, "views"] == pos[d] - 1 for d in early)               # yesterday's count, never today's
+    assert s1.loc[early, "views"].max() < 9e9                                 # late revisions stay in the future
+    tech = df[df.industry == "tech"]
+    assert (tech.ind_heat == tech.d.map(pos) + 1000 - 1).all()                # strict: published d, used from d+1
+    assert df[df.industry == "banks"].ind_heat.isna().all()
+    assert set(df.industry.dropna()) == {"tech", "banks"} and "views" in m["features"]

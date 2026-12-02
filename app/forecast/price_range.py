@@ -208,13 +208,14 @@ def forecast(dates: list[str], closes: np.ndarray, tickers: list[str], *, at: in
 
 
 def backtest_coverage(dates: list[str], closes: np.ndarray, tickers: list[str], h: int,
-                      sessions: int = BACKTEST_SESSIONS) -> dict[str, Any]:
+                      sessions: int = BACKTEST_SESSIONS,
+                      vol: tuple[np.ndarray, np.ndarray] | None = None) -> dict[str, Any]:
     """Walk-forward coverage over the last `sessions` rows: forecasts on non-overlapping dates (every h rows),
     each from data through its own date only, scored against the realized close h sessions later."""
     n = len(dates)
     starts = list(range(max(VOL_WINDOW + h + 50, n - sessions - h), n - h, h))
     hits80, hits50, widths80, widths50, per_date = [], [], [], [], []
-    vol = daily_vol(closes)
+    vol = daily_vol(closes) if vol is None else vol
     for at in starts:
         fc = forecast(dates, closes, tickers, at=at, vol=vol).get(h, {})
         if "rows" not in fc:
@@ -249,7 +250,7 @@ def backtest_coverage(dates: list[str], closes: np.ndarray, tickers: list[str], 
 # ── persistence ───────────────────────────────────────────────────────────────
 
 def persist(conn: sqlite3.Connection, fc: dict[int, dict[str, Any]], backtests: list[dict[str, Any]], *,
-            session: str, run_id: str, now: str) -> dict[str, int]:
+            session: str, run_id: str, now: str, method: str = METHOD) -> dict[str, int]:
     written = 0
     for h, f in fc.items():
         if "rows" not in f:
@@ -262,7 +263,7 @@ def persist(conn: sqlite3.Connection, fc: dict[int, dict[str, Any]], backtests: 
                 "created_at, close, sigma_daily, lower80, lower50, median, upper50, upper80, z_quantiles_json, "
                 "calibration_n, calibration_start, calibration_end, experimental_json) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (r["ticker"], session, h, METHOD, run_id, now, r["close"], r["sigma_daily"], r["lower80"], r["lower50"],
+                (r["ticker"], session, h, method, run_id, now, r["close"], r["sigma_daily"], r["lower80"], r["lower50"],
                  r["median"], r["upper50"], r["upper80"], zq, f["calibration_n"], f["calibration_start"],
                  f["calibration_end"], json.dumps(exp) if exp else None))
             written += cur.rowcount
@@ -271,7 +272,7 @@ def persist(conn: sqlite3.Connection, fc: dict[int, dict[str, Any]], backtests: 
             continue
         conn.execute(
             "INSERT OR REPLACE INTO price_range_calibration VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (run_id, METHOD, b["horizon_sessions"], now, session, b["test_start"], b["test_end"], b["test_dates"],
+            (run_id, method, b["horizon_sessions"], now, session, b["test_start"], b["test_end"], b["test_dates"],
              b["forecasts"], b["coverage80"], b["coverage50"], b["coverage80_ci95"][0], b["coverage80_ci95"][1],
              b["mean_width80_pct"], b["mean_width50_pct"]))
     return {"forecasts_written": written}
@@ -301,6 +302,16 @@ def evaluate_matured(conn: sqlite3.Connection, *, now: str) -> dict[str, int]:
 
 
 # ── job ───────────────────────────────────────────────────────────────────────
+
+def _shadow(conn: sqlite3.Connection, session: str) -> dict[str, Any]:
+    """Shadow methods for index/sector ETFs; any failure is recorded and never affects the served method."""
+    try:
+        from app.forecast.range_shadow import shadow_forecasts
+
+        return shadow_forecasts(conn, session)
+    except Exception as exc:  # recorded, never silent, never fatal
+        return {"state": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]}
+
 
 def status_path(db_path: str) -> Path:
     return Path(db_path).resolve().parent / "price-range-status.json"
@@ -354,6 +365,11 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
                         for r in f["rows"]:
                             r["experimental"] = readings.get(r["ticker"])
             backtests = [backtest_coverage(dates, closes, kept, h) for h in HORIZONS]
+            shadow = _shadow(conn, session)                # recorded and scored, never served (range_shadow.py)
+            rec["shadow"] = {k: v for k, v in shadow.items() if k != "methods"}
+            if "methods" in shadow:
+                rec["shadow"]["forecasts"] = {m: {h: len(f.get("rows", [])) for h, f in fc_.items()}
+                                              for m, (fc_, _) in shadow["methods"].items()}
             rec.update(feature_session=session, tickers=len(tickers),
                        forecasts={h: len(f.get("rows", [])) for h, f in fc.items()},
                        errors={h: f["error"] for h, f in fc.items() if "error" in f},
@@ -365,6 +381,20 @@ def run(db_path: str, *, today: date | None = None, dry_run: bool = False, trigg
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     rec["persisted"] = persist(conn, fc, backtests, session=session, run_id=run_id, now=now)
+                    if "methods" in shadow:
+                        from app.forecast import range_shadow as RS
+
+                        conn.execute("SAVEPOINT shadow")    # a shadow failure never rolls back the served method
+                        try:
+                            rec["shadow"]["persisted"] = {
+                                m: persist(conn, fc_, bt, session=session, run_id=f"{run_id}-{RS.RUN_SUFFIX[m]}",
+                                           now=now, method=m)["forecasts_written"]
+                                for m, (fc_, bt) in shadow["methods"].items()}
+                            conn.execute("RELEASE shadow")
+                        except Exception as exc:
+                            conn.execute("ROLLBACK TO shadow")
+                            conn.execute("RELEASE shadow")
+                            rec["shadow"].update(state="failed", error=f"{type(exc).__name__}: {exc}"[:300])
                     # scoring matured forecasts belongs to this stage: it needs bars only, so a failed
                     # discovery or predictions stage (which holds back evaluation) no longer withholds it
                     rec["evaluated"] = evaluate_matured(conn, now=now)

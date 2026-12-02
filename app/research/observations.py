@@ -61,7 +61,7 @@ def fred_ids(reg: dict[str, Any] | None = None) -> list[str]:
 
 
 def connect(path: Path = DB) -> sqlite3.Connection:
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=120)
     conn.executescript(DDL)
     return conn
 

@@ -1,240 +1,217 @@
-"""ML research lab: isolation from production, purge, train/serve scoring parity, validation and bundle gates."""
+"""Research lab: point-in-time features, leakage-free walk-forward, reproducibility, holdout lock, ledger trials."""
 from __future__ import annotations
 
-import json
-import sqlite3
-from datetime import date, datetime, timedelta, timezone
+import math
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
+import yaml
 
-from app.ml import research_lab as L
-from app.ml.timebox import TimeWindow
+from app.research import lab as L
+from app.research import lab_features as LF
 
-NOW = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
-
-
-def _wh(tmp_path: Path) -> Path:
-    p = tmp_path / "wh" / "ml.db"
-    p.parent.mkdir()
-    conn = sqlite3.connect(p)
-    conn.executescript(L.DDL)
-    conn.close()
-    return p
+DATES = [d.date().isoformat() for d in pd.bdate_range("2024-01-02", periods=420)]
+TICKERS = [f"T{i:02d}" for i in range(60)]
 
 
-def test_refuses_production_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    prod = tmp_path / "alpha.db"
-    monkeypatch.setenv("ALPHA_DB_PATH", str(prod))
-    with pytest.raises(SystemExit, match="production"):
-        L._assert_not_production(prod)
-    with pytest.raises(SystemExit, match="/data"):
-        L._assert_not_production(Path("/data/ml.db"))
-    L._assert_not_production(tmp_path / "wh.db")
+def _closes(seed: int = 0, *, shock_after: str | None = None) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    vol = 0.01 + 0.02 * rng.random(len(TICKERS))
+    r = rng.normal(0, 1, (len(DATES), len(TICKERS))) * vol
+    c = pd.DataFrame(100 * np.exp(np.cumsum(r, axis=0)), index=DATES, columns=TICKERS)
+    if shock_after:
+        late = c.index > shock_after
+        c.loc[late] = c.loc[late] * np.exp(rng.normal(0, 0.2, (late.sum(), len(TICKERS))).cumsum(axis=0))
+    return c
 
 
-def test_prepare_replaces_history_with_one_adjustment_basis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("app.market_data.config.factor_inputs", lambda: (("^VIX",), ()))
-    monkeypatch.setattr("app.market_data.config.fred_series", lambda: ["T10Y2Y"])
-    wh = tmp_path / "wh" / "ml.db"
-    calls = []
-
-    def bars(symbols, days):
-        calls.append(days)
-        return {s: [(f"2026-11-{d:02d}T00:00:00+00:00", 1.0, 1.0, 1.0, float(len(calls)), 1.0) for d in (25, 26, 27)]
-                for s in symbols}
-
-    cfg = {"universe": ["AAPL"], "history_start": "2016-01-01"}
-    fred = lambda s, start: [("2026-11-27", 0.5)]  # noqa: E731
-    out = L.prepare(wh, cfg=cfg, fetch_bars=bars, fetch_fred=fred, today=date(2026, 11, 29))
-    assert out["missing"] == [] and out["last_bar"] == "2026-11-27" and out["fred"]["T10Y2Y"]["rows"] == 1
-    assert calls[0] == (date(2026, 11, 29) - date(2016, 1, 1)).days + 2
-    L.prepare(wh, cfg=cfg, fetch_bars=bars, fetch_fred=fred, today=date(2026, 11, 29))
-    conn = sqlite3.connect(wh)
-    # second download fully replaced the first (closes all from the 2nd call, no mixed bases)
-    assert {r[0] for r in conn.execute("SELECT close FROM price_bars WHERE ticker='AAPL'")} == {2.0}
-    assert conn.execute("SELECT COUNT(*) FROM price_bars WHERE ticker='AAPL'").fetchone()[0] == 3
+def _frame(c: pd.DataFrame) -> pd.DataFrame:
+    r1 = c.pct_change()
+    cols = {"close": c, "r1": r1, "r5": c / c.shift(5) - 1, "vol21": r1.rolling(21, min_periods=15).std(),
+            "sigma_v2": r1.rolling(63, min_periods=40).std()}
+    for h in (5, 21):
+        cols[f"y{h}"] = c.shift(-h) / c - 1
+    long = pd.concat({k: v.stack(future_stack=True) for k, v in cols.items()}, axis=1)
+    long.index.names = ["d", "ticker"]
+    long = long.reset_index()
+    for h in (5, 21):
+        long[f"y{h}_dm"] = long[f"y{h}"] - long.groupby("d")[f"y{h}"].transform("mean")
+        long[f"z{h}"] = long[f"y{h}"] / (long.sigma_v2 * math.sqrt(h))
+    return long[long.d >= DATES[70]].reset_index(drop=True)
 
 
-def _model_dict() -> dict:
-    return {"weights_json": {"intercept": 0.01, "weights": {"a": 0.5, "b": -0.25}, "feature_names": ["a", "b"]},
-            "clip_params_json": {"a": {"lo": -1.0, "hi": 1.0}}, "scaler_json": {"a": {"mean": 0.1, "std": 2.0},
-                                                                               "b": {"mean": 0.0, "std": 0.5}},
-            "group_weights_json": {"b": 2.0}}
+def _data(c: pd.DataFrame, h: str = "hash-a") -> L.Data:
+    return L.Data.from_frame(_frame(c), h)
 
 
-def test_lab_scoring_matches_production_predictor() -> None:
-    from app.ml.predict import MLPredictor
-
-    m = _model_dict()
-    feats = {"a": 3.0, "b": 0.2, "ignored": 9.0}
-    processed = MLPredictor._preprocess(None, feats, m)  # same code production runs
-    expected = m["weights_json"]["intercept"] + sum(m["weights_json"]["weights"][k] * v for k, v in processed.items())
-    assert L.score_features(m, feats) == pytest.approx(expected)
-    assert L.score_features(m, {"zzz": 1.0}) is None
+def _sc(**kw) -> L.Scenario:
+    base = {"id": "s", "hypothesis": "h", "family": "f", "inputs": ["rank_within_day(zscore(r5, 20))", "vol21"],
+            "target": "rank_5s", "method": "ridge", "baseline": "zero", "horizon": 5}
+    return L.Scenario.from_dict({**base, **kw})
 
 
-def _rows(wh: Path, n_days: int = 300) -> None:
-    rng = np.random.default_rng(0)
-    conn = sqlite3.connect(wh)
-    d = date(2025, 1, 1)
-    k = 0
-    while k < n_days:
-        if d.weekday() < 5:
-            for sym in ("A", "B", "C"):
-                x = float(rng.normal())
-                y = 0.01 * x + float(rng.normal(0, 0.005))
-                conn.execute("INSERT INTO ml_learning_rows (id, tenant_id, timestamp, symbol, horizon, features_json, "
-                             "future_return, coverage_ratio, split) VALUES (?, 'ml_train', ?, ?, '7d', ?, ?, 1, 'train')",
-                             (f"{sym}{d}", d.isoformat(), sym, json.dumps({"stock_r5": x}), y))
-            k += 1
-        d += timedelta(days=1)
-    conn.commit()
-    conn.close()
+# ── features ─────────────────────────────────────────────────────────────────────────────────────────
+
+def test_feature_functions_look_backwards_only() -> None:
+    p = _frame(_closes())
+    ev = LF.Evaluator(p)
+    cut = DATES[250]
+    p2 = _frame(_closes(shock_after=cut))
+    ev2 = LF.Evaluator(p2)
+    for expr in ("lag(r1, 3)", "change(close, 5)", "zscore(r1, 20)", "rank_within_day(zscore(r5, 60))",
+                 "vol21 - lag(vol21, 1)", "days_to('opex')", "sqrt(coalesce(vol21, 0.01) * log(abs(r1) + 1))"):
+        a, b = ev(expr)[p.d <= cut], ev2(expr)[p2.d <= cut]
+        pd.testing.assert_series_equal(a.reset_index(drop=True), b.reset_index(drop=True), check_names=False)
 
 
-def test_purge_removes_training_rows_overlapping_validation(tmp_path: Path) -> None:
-    from app.ml.train import train_model
-
-    wh = _wh(tmp_path)
-    _rows(wh)
-    win = TimeWindow(train_start=date(2025, 1, 1), train_end=date(2025, 12, 31), predict_start=date(2026, 1, 1),
-                     predict_end=date(2026, 1, 31))
-    train_model(win, "7d", wh, "ml_train", factors_path=L.FACTORS_PATH)
-    train_model(win, "7d", wh, "ml_train", factors_path=L.FACTORS_PATH, purge_days=7)
-    conn = sqlite3.connect(wh)
-    (plain, plain_meta), (purged, purged_meta) = conn.execute(
-        "SELECT train_rows, weights_json FROM ml_models ORDER BY rowid").fetchall()
-    # one week of sessions x 3 symbols, plus any training rows sharing the first validation row's date
-    assert 3 * 5 <= plain - purged <= 3 * 5 + 2
-    assert json.loads(purged_meta)["validation_metadata"]["purge_days"] == 7
-
-
-def test_benchmark_counts_every_row_out_of_sample(tmp_path: Path) -> None:
-    from app.ml.train import train_model
-
-    wh = _wh(tmp_path)
-    _rows(wh, 400)
-    win = TimeWindow(train_start=date(2025, 1, 1), train_end=date(2025, 9, 30), predict_start=date(2025, 10, 1),
-                     predict_end=date(2025, 12, 31))
-    train_model(win, "7d", wh, "ml_train", factors_path=L.FACTORS_PATH, purge_days=7)
-    conn = L._connect(wh)
-    mid = conn.execute("SELECT model_id FROM ml_models").fetchone()[0]
-    b = L.benchmark_model(conn, mid, test_start=date(2025, 10, 8), test_end=date(2025, 12, 31))
-    assert b["n"] == conn.execute("SELECT COUNT(*) FROM ml_learning_rows WHERE timestamp BETWEEN '2025-10-08' "
-                                  "AND '2025-12-31'").fetchone()[0]
-    assert b["hit_rate"] > 0.7 and b["ic"] > 0.5  # the synthetic signal is real
+def test_feature_values_and_safety() -> None:
+    p = pd.DataFrame({"d": ["2026-01-05", "2026-01-05", "2026-01-06", "2026-01-06"], "ticker": ["A", "B", "A", "B"],
+                      "x": [1.0, 2.0, 4.0, 3.0]})
+    ev = LF.Evaluator(p)
+    assert ev("lag(x, 1)").tolist()[2:] == [1.0, 2.0] and np.isnan(ev("lag(x, 1)")[0])
+    assert ev("change(x, 1)").tolist()[2:] == [3.0, 1.0]
+    assert ev("rank_within_day(x)").tolist() == [-0.25, 0.25, 0.25, -0.25]
+    assert ev("days_to('opex')").tolist() == [9.0, 9.0, 8.0, 8.0]      # weekdays to the third Friday, 2026-01-16
+    with pytest.raises(LF.ExpressionError):
+        ev("lag(x, -1)")                                                     # would look ahead
+    with pytest.raises(LF.ExpressionError):
+        LF.normalize("__import__('os').system('x')")
+    with pytest.raises(LF.ExpressionError, match="industry"):
+        ev("sector_relative(x)")
+    assert LF.columns_used("rank_within_day(zscore(r5, 60)) - vol21") == {"r5", "vol21"}
+    q = pd.DataFrame({"d": ["2026-01-05"] * 3, "ticker": ["A", "B", "C"], "x": [4.0, -1.0, np.nan]})
+    ev = LF.Evaluator(q)
+    assert ev("sqrt(x)").tolist()[0] == 2.0 and np.isnan(ev("sqrt(x)")[1])          # no complex / negative roots
+    assert np.isnan(ev("log(x)")[1]) and ev("abs(x)").tolist()[:2] == [4.0, 1.0]
+    assert ev("coalesce(x, 7)").tolist() == [4.0, -1.0, 7.0]
 
 
-def _fold(conn, i: int, *, hits: int, n: int = 100, ic: float = 0.05, up: float = 0.5) -> None:
-    conn.execute("INSERT INTO ml_model_benchmarks VALUES (?, '7d', 's', ?, 't0', 't1', 1, ?, ?, ?, ?, ?, 0.001, 'now')",
-                 (f"f{i}", f"2026-{i:02d}-01", n, hits, hits / n, up, ic))
+def test_expression_cache_is_keyed_by_dataset_and_expression(tmp_path: Path) -> None:
+    p = _frame(_closes())
+    a = LF.Evaluator(p, dataset_hash="h1", cache_dir=tmp_path)("zscore(r1, 20)")
+    assert len(list(tmp_path.glob("*.parquet"))) == 1
+    b = LF.Evaluator(p, dataset_hash="h1", cache_dir=tmp_path)("zscore( r1 ,20 )")   # same normalized expression
+    pd.testing.assert_series_equal(a, b)
+    LF.Evaluator(p, dataset_hash="h2", cache_dir=tmp_path)("zscore(r1, 20)")
+    assert len(list(tmp_path.glob("*.parquet"))) == 2
 
 
-def _final_model(conn, *, created: datetime, features=("stock_r5",), passed: int = 1) -> None:
-    conn.execute("INSERT INTO ml_models VALUES ('final', 'ml_train', '7d', '2026-05-01', '2026-11-19', ?, '{}', '{}', "
-                 "'{}', 0.5, 0.56, 0.05, 0, 0.5, 900, 1.0, 0.01, ?, ?, '{}')",
-                 (json.dumps({"intercept": 0, "weights": {f: 1.0 for f in features}, "feature_names": list(features)}),
-                  passed, created.strftime("%Y-%m-%d %H:%M:%S")))
-    conn.commit()
+# ── walk-forward ─────────────────────────────────────────────────────────────────────────────────────
+
+def test_folds_are_fixed_purged_and_stop_before_the_holdout() -> None:
+    d = _data(_closes())
+    for h in (5, 21):
+        fl = L.folds(d.dates, d.holdout_start, h)
+        assert [f[1][0] for f in fl] == [f[1][0] for f in L.folds(d.dates, d.holdout_start, 1)]   # same boundaries
+        for train, test in fl:
+            pos = {x: i for i, x in enumerate(d.dates)}
+            assert pos[test[0]] - pos[train[-1]] == h + 1          # purge: labels end before the block
+            assert test[-1] < d.holdout_start
+    assert pd.Timestamp(d.holdout_start) > pd.Timestamp(d.dates[-1]) - pd.DateOffset(months=6)
 
 
-CFG = {"deployment": {"recent_folds": 12, "min_oos_rows": 300, "min_positive_ic_share": 0.6, "max_model_age_days": 30}}
+@pytest.mark.parametrize("target,method,baseline,inputs", [
+    ("rank_5s", "ridge", "zero", ["rank_within_day(zscore(r5, 20))", "vol21"]),
+    ("range_5s", "ridge", "price_range_v2", ["vol21", "zscore(r1, 20)"]),
+    ("range_21s", "scale", "price_range_v2", ["vol21"]),
+    ("range_5s", "knn", "price_range_v2", ["abs(r1 / sigma_v2)", "vol21 / sigma_v2"]),
+    ("bigmove_5s", "ridge", "base_rate", ["vol21 / sigma_v2"]),
+])
+def test_changing_inputs_after_a_cut_leaves_earlier_predictions_unchanged(target, method, baseline, inputs) -> None:
+    sc = _sc(target=target, method=method, baseline=baseline, inputs=inputs, horizon=L.TARGETS[target]["h"])
+    cut = DATES[300]
+    a, _ = L.run_oof(sc, _data(_closes()), stage="full")
+    b, _ = L.run_oof(sc, _data(_closes(shock_after=cut)), stage="full")
+    cols = ["lo", "hi"] if L.TARGETS[target]["kind"] == "range" else ["pred"]
+    a, b = a[a.d <= cut].reset_index(drop=True), b[b.d <= cut].reset_index(drop=True)
+    assert len(a) > 1000
+    pd.testing.assert_frame_equal(a[["d", "ticker", *cols]], b[["d", "ticker", *cols]])
 
 
-def test_validation_requires_every_criterion(tmp_path: Path) -> None:
-    wh = _wh(tmp_path)
-    conn = sqlite3.connect(wh)
-    for i in range(1, 13):
-        _fold(conn, i, hits=60, ic=0.05)
-    _final_model(conn, created=NOW - timedelta(days=1))
-    rep = L.validate(wh, cfg=CFG, horizon="7d", now=NOW)
-    assert rep["deployable"] is True and rep["oos"]["n"] == 1200
-    assert rep["oos"]["hit_rate_ci_low"] > 0.57
-    # a coin flip with a high in-sample gate is not deployable
-    conn.execute("UPDATE ml_model_benchmarks SET hits = 51, hit_rate = 0.51")
-    conn.commit()
-    rep = L.validate(wh, cfg=CFG, horizon="7d", now=NOW)
-    assert rep["deployable"] is False and not rep["checks"]["oos_hit_rate_ci_above_50pct"]
-    # beating 50% but not the always-up rate of the same windows is not edge either
-    conn.execute("UPDATE ml_model_benchmarks SET hits = 60, hit_rate = 0.6, always_up_rate = 0.62")
-    conn.commit()
-    assert not L.validate(wh, cfg=CFG, horizon="7d", now=NOW)["checks"]["oos_hit_rate_ci_above_always_up"]
+def test_same_hashes_give_identical_results(tmp_path: Path) -> None:
+    sc = _sc(target="range_5s", method="ridge", baseline="price_range_v2", inputs=["vol21"], horizon=5)
+    d1, d2 = _data(_closes()), _data(_closes())
+    conn = L._ledger(tmp_path / "lab.db")
+    r1 = L.run_scenario(sc, d1, conn=conn, oof_dir=tmp_path)
+    r2 = L.run_scenario(sc, d2, conn=conn, oof_dir=tmp_path)
+    assert r1["metrics"] == r2["metrics"] and r1["vs_baseline"] == r2["vs_baseline"]
+    pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / f"{r1['run_id']}.parquet"),
+                                  pd.read_parquet(tmp_path / f"{r2['run_id']}.parquet"))
+    assert L.already_run(conn, sc, d1.dataset_hash, "full")
+    assert not L.already_run(conn, _sc(target="range_5s", method="ridge", baseline="price_range_v2",
+                                       inputs=["vol21", "r5"], horizon=5), d1.dataset_hash, "full")
 
 
-def test_validation_rejects_old_or_unservable_models(tmp_path: Path) -> None:
-    wh = _wh(tmp_path)
-    conn = sqlite3.connect(wh)
-    for i in range(1, 13):
-        _fold(conn, i, hits=60)
-    _final_model(conn, created=NOW - timedelta(days=45), features=("stock_r5", "opt_gamma"))
-    checks = L.validate(wh, cfg=CFG, horizon="7d", now=NOW)["checks"]
-    assert not checks["within_age_gate"] and not checks["features_computable_in_production"]
-    with pytest.raises(SystemExit, match="not deployable"):
-        L.export_bundle(wh, cfg=CFG, horizon="7d", out=tmp_path / "b.json")
+def test_holdout_is_refused_unless_requested_and_every_access_is_a_trial(tmp_path: Path) -> None:
+    sc = _sc()
+    d = _data(_closes())
+    conn = L._ledger(tmp_path / "lab.db")
+    with pytest.raises(L.HoldoutLocked):
+        L.run_scenario(sc, d, stage="holdout", conn=conn, oof_dir=tmp_path)
+    with pytest.raises(L.HoldoutLocked):
+        L.run_scenario(sc, d, stage="holdout", allow_holdout=True, oof_dir=tmp_path)      # unrecorded: refused
+    full = L.run_oof(sc, d, stage="full")[0]
+    assert full.d.max() < d.holdout_start
+    rec = L.run_scenario(sc, d, stage="holdout", conn=conn, oof_dir=tmp_path, allow_holdout=True)
+    assert pd.read_parquet(tmp_path / f"{rec['run_id']}.parquet").d.min() >= d.holdout_start
+    assert conn.execute("SELECT trials, holdout_trials FROM family_trials WHERE family = 'f'").fetchone() == (1, 1)
 
 
-def _prod(tmp_path: Path) -> str:
-    p = tmp_path / "prod.db"
-    conn = sqlite3.connect(p)
-    conn.executescript(L.DDL)
-    conn.close()
-    return str(p)
+def test_ledger_counts_trials_per_family_and_board_shows_them(tmp_path: Path) -> None:
+    d = _data(_closes())
+    conn = L._ledger(tmp_path / "lab.db")
+    for i, fam in enumerate(["vol", "vol", "attention"]):
+        L.run_scenario(_sc(id=f"s{i}", family=fam, inputs=[f"zscore(r1, {10 + i})"]), d, stage="screen",
+                       conn=conn, oof_dir=tmp_path)
+    L.run_scenario(_sc(id="s0", family="vol", inputs=["zscore(r1, 10)"]), d, stage="noise", conn=conn,
+                   oof_dir=tmp_path, shuffle_labels=True)
+    assert dict(conn.execute("SELECT family, trials FROM family_trials")) == {"vol": 3, "attention": 1}
+    b = L.board(conn, "rank_5s")
+    assert set(b.scenario) == {"s0", "s1", "s2"} and b.set_index(["scenario", "stage"]).loc[("s0", "screen"), "family_trials"] == 3
 
 
-def test_bundle_round_trip_and_import_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    wh = _wh(tmp_path)
-    conn = sqlite3.connect(wh)
-    for i in range(1, 13):
-        _fold(conn, i, hits=60)
-    _final_model(conn, created=datetime.now(timezone.utc) - timedelta(days=1))
-    conn.close()
-    out = L.export_bundle(wh, cfg=CFG, horizon="7d", out=tmp_path / "b.json")
-    prod = _prod(tmp_path)
-    assert L.import_bundle(tmp_path / "b.json", db_path=prod, dry_run=True)["state"] == "would_import"
-    assert sqlite3.connect(prod).execute("SELECT COUNT(*) FROM ml_models").fetchone()[0] == 0
-    assert L.import_bundle(tmp_path / "b.json", db_path=prod) == {"state": "imported", "model_id": "final",
-                                                                   "sha256": out["sha256"]}
-    assert L.import_bundle(tmp_path / "b.json", db_path=prod)["state"] == "already_present"
-
-    # tampering, expiry and failed checks are all refused by production itself
-    bundle = json.loads((tmp_path / "b.json").read_text())
-    bundle["model"]["passed_gate"] = 1
-    bundle["validation"]["checks"]["enough_folds"] = False
-    (tmp_path / "t.json").write_text(json.dumps(bundle))
-    assert "sha256 mismatch" in L.import_bundle(tmp_path / "t.json", db_path=prod)["problems"]
-    later = datetime.now(timezone.utc) + timedelta(days=40)
-    (tmp_path / "x").mkdir()
-    rej = L.import_bundle(tmp_path / "b.json", db_path=_prod(tmp_path / "x"), now=later)
-    assert rej["state"] == "rejected" and any("expiration" in p for p in rej["problems"])
+def test_noise_run_shows_no_skill_and_combine_averages_stored_predictions(tmp_path: Path) -> None:
+    d = _data(_closes())
+    conn = L._ledger(tmp_path / "lab.db")
+    noise = L.run_scenario(_sc(id="n"), d, stage="noise", conn=conn, oof_dir=tmp_path, shuffle_labels=True)
+    assert abs(noise["metrics"]["rank_ic"]) < 0.05
+    for sid, inp in (("a", "vol21"), ("b", "zscore(r1, 20)")):
+        L.run_scenario(_sc(id=sid, target="range_5s", method="ridge", baseline="price_range_v2", inputs=[inp],
+                           horizon=5), d, conn=conn, oof_dir=tmp_path)
+    out = L.combine(conn, "range_5s", ["a", "b"], oof_dir=tmp_path)
+    fa = pd.read_parquet(conn.execute("SELECT oof_path FROM runs WHERE scenario_id='a'").fetchone()[0])
+    fb = pd.read_parquet(conn.execute("SELECT oof_path FROM runs WHERE scenario_id='b'").fetchone()[0])
+    fc = pd.read_parquet(tmp_path / f"{out['run_id']}.parquet")
+    assert np.allclose(fc.lo.to_numpy(), (fa.lo.to_numpy() + fb.lo.to_numpy()) / 2)
+    assert conn.execute("SELECT stage, family FROM runs WHERE run_id = ?", (out["run_id"],)).fetchone() == ("combine", "combine")
 
 
-def test_dataset_sessions_only_skips_weekends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.ml import dataset
+def test_scenarios_are_validated_and_scaffolded(tmp_path: Path) -> None:
+    p = L.new_scenario("idea", target="range_21s", family="vol", root=tmp_path)
+    sc = L.load_scenario("idea", root=tmp_path)
+    assert (sc.target, sc.horizon, sc.baseline) == ("range_21s", 21, "price_range_v2")
+    raw = yaml.safe_load(p.read_text())
+    with pytest.raises(L.LabError, match="horizon"):
+        L.Scenario.from_dict({**raw, "horizon": 5})
+    with pytest.raises(L.LabError, match="missing"):
+        L.Scenario.from_dict({k: v for k, v in raw.items() if k != "hypothesis"})
+    assert _sc().hash() != _sc(inputs=["vol21"]).hash() and _sc().hash() == _sc().hash()
 
-    wh = _wh(tmp_path)
-    seen = []
 
-    class FB:
-        config = type("C", (), {"factors": []})()
-        _bars_cache: dict = {}
+def test_sector_relative_uses_the_industry_column_on_the_same_date() -> None:
+    p = pd.DataFrame({"d": ["2026-01-05"] * 4 + ["2026-01-06"] * 2, "ticker": ["A", "B", "C", "D", "A", "B"],
+                      "industry": ["x", "x", "y", None, "x", "x"], "v": [1.0, 3.0, 5.0, 7.0, 10.0, 30.0]})
+    out = LF.Evaluator(p)("sector_relative(v)").tolist()
+    assert out == [-1.0, 1.0, 0.0, 0.0, -10.0, 10.0]    # unknown industry is its own group
 
-        def __init__(self, **kw):
-            pass
 
-        def prefetch_bars(self, *a, **k):
-            pass
-
-        def build(self, symbol, current, horizon):
-            seen.append(current)
-            return {"x": 1.0}, 1.0
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(dataset, "FeatureBuilder", FB)
-    monkeypatch.setattr(dataset, "_compute_excess_return", lambda *a: 0.01)
-    dataset.build_dataset(["A"], (date(2026, 11, 20), date(2026, 11, 30)), ["7d"], db_path=wh, tenant_id="ml_train",
-                          sessions_only=True)
-    assert all(d.weekday() < 5 for d in seen) and len(seen) == 7
+def test_a_dataset_can_set_its_own_holdout_length() -> None:
+    dates = [d.date().isoformat() for d in pd.bdate_range("2019-01-01", "2026-11-30")]
+    panel = pd.DataFrame({"d": dates, "ticker": "A", "x": 1.0})
+    six = L.Data.from_frame(panel, "h1")
+    three_years = L.Data.from_frame(panel, "h2", holdout_months=36)
+    assert six.holdout_start > "2026-05-29" and "2023-11-30" < three_years.holdout_start <= "2023-12-04"
+    test_dates = [d for _, t in L.folds(three_years.dates, three_years.holdout_start, 5) for d in t]
+    assert max(test_dates) < three_years.holdout_start                  # no fold reaches the 3-year vault

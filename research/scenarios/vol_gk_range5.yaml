@@ -1,0 +1,9 @@
+id: vol_gk_range5
+hypothesis: Garman-Klass volatility (high-low plus open-close) estimates future moves more efficiently than close-to-close volatility.
+family: vol_estimators
+inputs:
+- vol_gk
+target: range_5s
+method: scale
+baseline: price_range_v2
+horizon: 5

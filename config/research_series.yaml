@@ -24,6 +24,7 @@ series:
     licence: FRED terms of use (public data; some series carry source copyright, used for research only)
     entries:
       - {id: VIXCLS, frequency: daily, mechanism: "implied equity volatility: risk appetite and range width"}
+      - {id: VXVCLS, frequency: daily, mechanism: "3-month implied volatility (VIX3M): with VIXCLS, the volatility term structure"}
       - {id: DGS10, frequency: daily, mechanism: "long rate: discount rate for long-duration equity cash flows"}
       - {id: DGS2, frequency: daily, mechanism: "policy-sensitive rate: expected near-term monetary stance"}
       - {id: T10Y2Y, frequency: daily, mechanism: "curve slope: growth expectations, recession risk"}
@@ -64,6 +65,41 @@ series:
     coverage: "daily 2024-01 -> 2026-04-11 and from 2026-11-27; the eligible universe production discovery scored"
     licence: derived from Yahoo Finance data (personal research use)
     mechanism: "production discovery inputs on the bars production actually used (yfinance basis), and the universe definition"
+
+  # ── Static ticker attributes (observations.db ticker_attributes; app/research/alt_data.py industry) ──
+  attributes:
+    industry:
+      source: Polygon ticker details (sic_code) on the ticker's last pit.db session, grouped by alt_data.SIC_GROUPS
+      store: observations
+      frequency: static
+      knowable: static_assumed     # one SIC per ticker over the 2-year panel; reclassifications are not dated
+      licence: Polygon individual plan (personal research use)
+      mechanism: "stocks in one industry share demand, input-cost and regulatory shocks; enables industry-relative features"
+
+  # ── Per-stock (entity = ticker) and per-industry (entity = industry) series in observations.db ──
+  entity_series:
+    - id: wiki_pageviews
+      column: wiki_pv
+      entity: ticker
+      source: Wikimedia REST per-article daily user pageviews (en.wikipedia), ticker -> article via Wikidata P414/P249
+      store: observations
+      frequency: daily (UTC days)
+      knowable: published within hours of the UTC day's end (19:00 New York) -> available_at = D+1
+      strict: false                # available_at <= session: day D is used from session D+1
+      licence: "Wikimedia pageview data: CC0; Wikidata: CC0"
+      mechanism: "retail attention: attention spikes precede volatility and are linked to short-lived price pressure"
+      coverage: "1,129 of 1,576 pit_v2 tickers mapped (37 ambiguous tickers left unmapped), 2015-07 onward"
+    - id: apewisdom_mentions        # also apewisdom_upvotes, apewisdom_rank (same snapshot)
+      column: ape_mentions
+      entity: ticker
+      source: ApeWisdom all-stocks API, Reddit mention counts over a trailing 24 h window
+      store: observations
+      frequency: daily snapshot (cron, after the US close)
+      knowable: available_at = fetch timestamp; no history exists, so it is collected forward-only
+      strict: true
+      join: false                  # not joined until it has enough history to test (months)
+      licence: "no published API terms (terms page 404, 2026-11-30); collected for personal research by user decision"
+      mechanism: "retail attention measured directly on Reddit"
 
   # ── Present but not joined: measured too sparse or empty (inventory 2026-11-29) ──
   excluded:

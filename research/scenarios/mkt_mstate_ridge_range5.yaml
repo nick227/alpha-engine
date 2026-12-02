@@ -1,0 +1,13 @@
+id: mkt_mstate_ridge_range5
+hypothesis: Scaling v2 by the market's volatility state known on the forecast day (VIX term structure, VIX vs the index's long-run realized vol,
+  recent vs long-run index vol) widens ranges before market-wide moves and narrows them in calm markets.
+family: market_vol_scale
+inputs:
+- log(mac_VIXCLS / mac_VXVCLS)
+- log((mac_VIXCLS / 1587.45) / mkt_rv252)
+- log(mkt_rv21 / mkt_rv252)
+target: range_5s
+method: ridge
+baseline: price_range_v2
+horizon: 5
+lane: macro
