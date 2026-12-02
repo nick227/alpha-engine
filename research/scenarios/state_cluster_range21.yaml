@@ -1,0 +1,10 @@
+id: state_cluster_range21
+hypothesis: 'Volatility clustering: after a large move relative to the stock''s own volatility, the next sessions move more than v2''s 63/252-session
+  sigma implies (base rates: 1.2-1.6x after |move| >= 2.5 sigma).'
+family: state_v2
+inputs:
+- abs(r1 / sigma_v2)
+target: range_21s
+method: ridge
+baseline: price_range_v2
+horizon: 21

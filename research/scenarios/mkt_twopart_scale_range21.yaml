@@ -9,3 +9,4 @@ target: range_21s
 method: scale
 baseline: price_range_v2
 horizon: 21
+lane: macro

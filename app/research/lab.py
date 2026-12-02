@@ -60,7 +60,7 @@ TARGETS: dict[str, dict[str, Any]] = {
     "rank_5s": {"kind": "rank", "h": 5, "ret": "y5", "baselines": ("zero",)},
     "bigmove_5s": {"kind": "binary", "h": 5, "ret": "y5", "baselines": ("base_rate",)},
 }
-METHODS = ("scale", "ridge", "lightgbm", "lightgbm_quantile")
+METHODS = ("scale", "ridge", "lightgbm", "lightgbm_quantile", "knn")
 REQUIRED = ("id", "hypothesis", "family", "inputs", "target", "method", "baseline", "horizon")
 
 LEDGER_DDL = """
@@ -105,6 +105,7 @@ class Scenario:
     baseline: str
     horizon: int
     params: dict[str, Any] = field(default_factory=dict)
+    lane: str = "stock"                     # stock | macro | any (lab_rules); not part of the hash
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Scenario":
@@ -113,13 +114,19 @@ class Scenario:
             raise LabError(f"scenario {d.get('id')!r} is missing {missing}")
         sc = cls(id=str(d["id"]), hypothesis=str(d["hypothesis"]), family=str(d["family"]),
                  inputs=[normalize(x) for x in d["inputs"]], target=str(d["target"]), method=str(d["method"]),
-                 baseline=str(d["baseline"]), horizon=int(d["horizon"]), params=dict(d.get("params") or {}))
+                 baseline=str(d["baseline"]), horizon=int(d["horizon"]), params=dict(d.get("params") or {}),
+                 lane=str(d.get("lane", "stock")))
+        from app.research.lab_rules import LANES
+        if sc.lane not in LANES:
+            raise LabError(f"{sc.id}: lane must be one of {LANES}")
         if sc.target not in TARGETS:
             raise LabError(f"{sc.id}: unknown target {sc.target!r} ({sorted(TARGETS)})")
         if sc.horizon != TARGETS[sc.target]["h"]:
             raise LabError(f"{sc.id}: horizon {sc.horizon} does not match target {sc.target}")
         if sc.method not in METHODS:
             raise LabError(f"{sc.id}: unknown method {sc.method!r} ({METHODS})")
+        if sc.method == "knn" and TARGETS[sc.target]["kind"] != "range":
+            raise LabError(f"{sc.id}: method 'knn' takes a range target")
         if sc.method == "scale" and (TARGETS[sc.target]["kind"] != "range" or len(sc.inputs) != 1):
             raise LabError(f"{sc.id}: method 'scale' takes exactly one daily-volatility input and a range target")
         if not sc.inputs:
@@ -169,22 +176,41 @@ class Data:
     evaluator: Evaluator
     dates: list[str]
     holdout_start: str
+    lane: str = "stock"
+    rolling: bool = False                   # stock-panel rolling holdout (lab_rules); False = fixed last-N-months
+    spent: frozenset = frozenset()
 
     @classmethod
-    def from_frame(cls, df: pd.DataFrame, dataset_hash: str, *, cache_dir: Path | None = None) -> "Data":
+    def from_frame(cls, df: pd.DataFrame, dataset_hash: str, *, cache_dir: Path | None = None,
+                   holdout_months: int = HOLDOUT_MONTHS, lane: str = "stock", rolling: bool = False,
+                   spent: set[str] | None = None) -> "Data":
+        from app.research import lab_rules as R
+
         panel = df.sort_values(["d", "ticker"]).reset_index(drop=True)
         dates = sorted(panel.d.unique())
-        cutoff = (pd.Timestamp(dates[-1]) - pd.DateOffset(months=HOLDOUT_MONTHS)).date().isoformat()
-        holdout_start = next(d for d in dates if d > cutoff)
+        if rolling:
+            holdout_start = R.boundary(dates, set(spent or ()))
+        else:
+            cutoff = (pd.Timestamp(dates[-1]) - pd.DateOffset(months=holdout_months)).date().isoformat()
+            holdout_start = next(d for d in dates if d > cutoff)
         return cls(panel, dataset_hash, Evaluator(panel, dataset_hash=dataset_hash, cache_dir=cache_dir), dates,
-                   holdout_start)
+                   holdout_start, lane, rolling, frozenset(spent or ()))
 
     @classmethod
-    def load(cls, name: str = DATASET) -> "Data":
+    def load(cls, name: str = DATASET, *, conn: sqlite3.Connection | None = None) -> "Data":
+        """Stock-lane datasets use the rolling holdout (spent periods read from the ledger); a manifest with
+        holdout_months (the sandbox) keeps a fixed holdout."""
+        from app.research import lab_rules as R
         from app.research.pit_features import load_dataset
 
         df, manifest = load_dataset(name)
-        return cls.from_frame(df, manifest["content_sha256"], cache_dir=CACHE_DIR)
+        lane = manifest.get("lane", "stock")
+        if "holdout_months" in manifest:
+            return cls.from_frame(df, manifest["content_sha256"], cache_dir=CACHE_DIR,
+                                  holdout_months=int(manifest["holdout_months"]), lane=lane)
+        conn = conn or _ledger()
+        return cls.from_frame(df, manifest["content_sha256"], cache_dir=CACHE_DIR, lane=lane, rolling=True,
+                              spent=R.spent(conn))
 
 
 def folds(dates: list[str], holdout_start: str, h: int, *, holdout: bool = False) -> list[tuple[list[str], list[str]]]:
@@ -256,6 +282,8 @@ def _fit_predict(sc: Scenario, X: pd.DataFrame, lab: pd.DataFrame, tr: np.ndarra
         ret, scale0 = lab["ret"].to_numpy(), lab["scale0"].to_numpy()
         if sc.method == "scale":                                  # input is a daily vol: scale it to the horizon
             scale = X.iloc[:, 0].to_numpy() * math.sqrt(sc.horizon)
+        elif sc.method == "knn":                                  # nearest past situations set the width
+            scale = scale0 * _knn_multiplier(X, ret / scale0, tr, int(sc.params.get("k", 200)))
         elif sc.method == "lightgbm_quantile":
             Xtr, med = _matrix(X, tr)
             Xte, _ = _matrix(X, te, med)
@@ -301,6 +329,34 @@ def _fit_predict(sc: Scenario, X: pd.DataFrame, lab: pd.DataFrame, tr: np.ndarra
         else:
             pred = Ridge(alpha=alpha).fit(ss.transform(Xtr), yv[tr][ok]).predict(ss.transform(Xte))
     return {"pred": pred}
+
+
+def _knn_multiplier(X: pd.DataFrame, z: np.ndarray, tr: np.ndarray, k: int) -> np.ndarray:
+    """Per row: sqrt(mean z^2 of its k nearest TRAINING rows) / sqrt(mean z^2 of all training rows), where z is the
+    outcome in v2-scale units. Inputs are standardized on the training rows (median-filled). Training rows use
+    their k nearest OTHER training rows (leave-self-out), so the calibration step never sees a row's own outcome."""
+    from sklearn.neighbors import NearestNeighbors
+
+    ok = np.zeros(len(z), dtype=bool)
+    ok[tr] = np.isfinite(z[tr])
+    pool = np.flatnonzero(ok)
+    Xtr, med = _matrix(X, pool)
+    mu, sd = Xtr.mean(axis=0), Xtr.std(axis=0)
+    sd[sd == 0] = 1.0
+    Xall, _ = _matrix(X, np.arange(len(X)), med)
+    Ztr, Zall = (Xtr - mu) / sd, (Xall - mu) / sd
+    z2 = z[pool] ** 2
+    base = float(np.mean(z2))
+    nn = NearestNeighbors(n_neighbors=min(k + 1, len(pool))).fit(Ztr)
+    _, idx = nn.kneighbors(Zall)
+    in_pool = np.full(len(z), -1)
+    in_pool[pool] = np.arange(len(pool))
+    out = np.empty(len(z))
+    for i in range(len(z)):
+        nb = idx[i]
+        nb = nb[nb != in_pool[i]][:k]                         # leave self out (training rows)
+        out[i] = math.sqrt(float(np.mean(z2[nb])) / base)
+    return out
 
 
 def _calibrated_interval(ret: np.ndarray, scale: np.ndarray, tr: np.ndarray, te: np.ndarray) -> dict[str, np.ndarray]:
@@ -389,7 +445,16 @@ def _oof_part(lab: pd.DataFrame, te: np.ndarray, k: int, res: dict[str, np.ndarr
     return part.reset_index(drop=True)
 
 
-def _fold_list(sc: Scenario, data: Data, stage: str) -> list[tuple[list[str], list[str]]]:
+def _fold_list(sc: Scenario, data: Data, stage: str, period: str | None = None) -> list[tuple[list[str], list[str]]]:
+    if stage == "holdout" and data.rolling:
+        from app.research import lab_rules as R
+
+        if period is None:
+            raise HoldoutLocked("the stock panel's holdout is rolling: name one locked period (--period YYYY-MM)")
+        first, last = R.confirmatory_period(data.dates, period, set(data.spent))
+        h = TARGETS[sc.target]["h"]
+        pre = [d for d in data.dates if d < first]
+        return [(pre[:max(0, len(pre) - h)], [d for d in data.dates if first <= d <= last])]
     fold_list = folds(data.dates, data.holdout_start, TARGETS[sc.target]["h"], holdout=(stage == "holdout"))
     if stage == "screen":
         fold_list = fold_list[-1:]
@@ -413,9 +478,9 @@ def labels(sc: Scenario, data: Data, *, shuffle: bool = False) -> pd.DataFrame:
 
 
 def run_oof(sc: Scenario, data: Data, *, stage: str, shuffle_labels: bool = False,
-            lab: pd.DataFrame | None = None) -> tuple[pd.DataFrame, int]:
+            lab: pd.DataFrame | None = None, period: str | None = None) -> tuple[pd.DataFrame, int]:
     kind = TARGETS[sc.target]["kind"]
-    fold_list = _fold_list(sc, data, stage)
+    fold_list = _fold_list(sc, data, stage, period)
     lab = labels(sc, data, shuffle=shuffle_labels) if lab is None else lab
     X = pd.DataFrame({e: data.evaluator(e) for e in sc.inputs})
     idx_by_date = data.panel.groupby("d").indices
@@ -460,19 +525,29 @@ def record(conn: sqlite3.Connection, *, scenario_id: str, family: str, target: s
 
 
 def run_scenario(sc: Scenario, data: Data, *, stage: str = "full", conn: sqlite3.Connection | None = None,
-                 oof_dir: Path = OOF_DIR, shuffle_labels: bool = False, allow_holdout: bool = False) -> dict[str, Any]:
+                 oof_dir: Path = OOF_DIR, shuffle_labels: bool = False, allow_holdout: bool = False,
+                 period: str | None = None) -> dict[str, Any]:
     """stage: screen (last fold) | full (all folds) | noise (full, labels shuffled within dates) | holdout
     (train on everything before the locked period, test on it: only with allow_holdout, always ledgered)."""
     if stage == "holdout" and not allow_holdout:
-        raise HoldoutLocked(f"the last {HOLDOUT_MONTHS} months ({data.holdout_start} onward) are locked; "
+        raise HoldoutLocked(f"dates from {data.holdout_start} onward are locked; "
                             "pass --holdout to open them (every access is recorded as a trial)")
     if stage == "holdout" and conn is None:
         raise HoldoutLocked("holdout runs must be recorded in the ledger")
+    from app.research import lab_rules as R
+
+    try:
+        R.check_lane(sc.lane, sc.id, data.lane, set().union(*(columns_used(e) for e in sc.inputs)))
+    except R.RuleError as exc:
+        raise LabError(str(exc)) from None
     t = TARGETS[sc.target]
     lab = labels(sc, data, shuffle=shuffle_labels)               # model and baseline see the same labels
-    oof, n_folds = run_oof(sc, data, stage=stage, lab=lab)
+    try:
+        oof, n_folds = run_oof(sc, data, stage=stage, lab=lab, period=period)
+    except R.RuleError as exc:
+        raise HoldoutLocked(str(exc)) from None
     m = summarize(oof, t["kind"], t["h"])
-    base = _resolve_baseline(sc, data, stage, conn, lab)
+    base = _resolve_baseline(sc, data, stage, conn, lab, period)
     cmp_ = compare(m, base, t["kind"], t["h"])
     rec = {"scenario": sc.id, "target": sc.target, "stage": stage, "folds": n_folds,
            "metrics": {k: v for k, v in m.items() if k != "per_date"},
@@ -482,15 +557,19 @@ def run_scenario(sc: Scenario, data: Data, *, stage: str = "full", conn: sqlite3
                                scenario_hash=sc.hash(), dataset_hash=data.dataset_hash, folds_n=n_folds,
                                metrics={**m, "vs_baseline": cmp_}, baseline={"name": sc.baseline, **base},
                                oof=oof, oof_dir=oof_dir)
+        if stage == "holdout" and data.rolling:                   # one confirmatory test per locked period
+            first, last = R.confirmatory_period(data.dates, period, set(data.spent))
+            R.spend(conn, period, first, last, rec["run_id"], sc.id)
+            rec["period"] = period
     return rec
 
 
 def _resolve_baseline(sc: Scenario, data: Data, stage: str, conn: sqlite3.Connection | None,
-                      lab: pd.DataFrame | None = None) -> dict[str, Any]:
+                      lab: pd.DataFrame | None = None, period: str | None = None) -> dict[str, Any]:
     t = TARGETS[sc.target]
     if sc.baseline in ("price_range_v2", "zero", "base_rate"):
         lab = target_frame(data, sc.target) if lab is None else lab
-        oof = _baseline_oof(data, sc.target, lab, _fold_list(sc, data, stage), sc.baseline)
+        oof = _baseline_oof(data, sc.target, lab, _fold_list(sc, data, stage, period), sc.baseline)
         if sc.baseline == "zero":   # no ranking information: a rank IC of exactly 0 on every test date
             dates = sorted(oof.dropna(subset=["ret"]).d.unique())
             return {"rows": int(len(oof)), "dates": len(dates), "rank_ic": 0.0, "per_date": {d: 0.0 for d in dates}}
@@ -585,6 +664,7 @@ def main() -> int:
     g.add_argument("--full", action="store_true")
     r.add_argument("--changed", action="store_true", help="skip scenarios already run with this hash and dataset")
     r.add_argument("--holdout", action="store_true", help="test on the locked holdout (logged as a trial)")
+    r.add_argument("--period", help="stock panel: the locked period for a confirmatory test (YYYY-MM; one test each)")
     b = sub.add_parser("board")
     b.add_argument("--target", choices=sorted(TARGETS))
     c = sub.add_parser("combine")
@@ -607,7 +687,7 @@ def main() -> int:
     if a.cmd == "combine":
         _print(combine(conn, a.target, [m.strip() for m in a.members.split(",") if m.strip()]))
         return 0
-    data = Data.load(a.dataset)
+    data = Data.load(a.dataset, conn=conn)
     if a.cmd == "noise":
         _print(run_scenario(load_scenario(a.id), data, stage="noise", conn=conn, shuffle_labels=True))
         return 0
@@ -617,7 +697,7 @@ def main() -> int:
         if a.changed and already_run(conn, sc, data.dataset_hash, stage):
             print(f"skip {sc.id}: unchanged")
             continue
-        _print(run_scenario(sc, data, stage=stage, conn=conn, allow_holdout=a.holdout))
+        _print(run_scenario(sc, data, stage=stage, conn=conn, allow_holdout=a.holdout, period=a.period))
     return 0
 
 

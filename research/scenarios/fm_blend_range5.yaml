@@ -1,0 +1,9 @@
+id: fm_blend_range5
+hypothesis: Letting the training folds weigh the foundation model's range against v2's improves on v2.
+family: fm_zero_shot
+inputs:
+- log((fm_hi5 - fm_lo5) / (sigma_v2 * 2.2360679775))
+target: range_5s
+method: ridge
+baseline: price_range_v2
+horizon: 5
