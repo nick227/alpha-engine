@@ -793,7 +793,10 @@ def api_market_daily_bars(request: Request, ticker: str, start: str, end: str) -
     if s > e or (e - s).days > 366 * 6:
         raise HTTPException(status_code=422, detail="range must be ascending and at most 6 years")
     bars = [b for b in load_bars(_svc(request).store.conn, [t], 1600, until=e.isoformat())[t] if b[0] >= s.isoformat()]
+    from app.market_data.simulation_observations import read_range
+    observations = read_range(_svc(request).store.conn, t, start, end)
     return {"ticker": t, "timeframe": "1d", "start": start, "end": end, "bars": bars,
+            "simulationObservations": observations,
             "sha256": bars_fingerprint(bars), "source": "alpha-engine price_bars (session bars)"}
 
 
@@ -851,6 +854,27 @@ def _has_range_forecasts(conn, symbol: str) -> bool:
         return symbol in set(get_active_universe_tickers(sqlite_conn=conn))
     except sqlite3.Error:
         return False
+
+
+@router.get("/market/simulation-observation")
+def api_simulation_observation(request: Request, ticker: str, session: str) -> dict[str, Any]:
+    """Exact, immutable execution evidence. Missing provenance is unavailable."""
+    from datetime import date
+    from app.market_data.simulation_observations import read
+    from app.research_publication.live_universe import live_universe
+
+    symbol = ticker.strip().upper()
+    try:
+        if date.fromisoformat(session).isoformat() != session:
+            raise ValueError("noncanonical date")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="session must be YYYY-MM-DD") from exc
+    if symbol not in live_universe():
+        raise HTTPException(status_code=404, detail="ticker not in live universe")
+    evidence = read(_svc(request).store.conn, symbol, session)
+    if evidence is None:
+        raise HTTPException(status_code=404, detail="verified simulation observation unavailable")
+    return evidence
 
 
 @router.get("/market/session-close")

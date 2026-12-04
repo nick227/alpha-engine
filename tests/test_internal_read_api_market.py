@@ -369,3 +369,26 @@ def test_coverage_requires_service_key_and_does_not_admit_trading(market_client,
     assert data.json()['observations'][0]['price'] == 110
     assert data.json()['observations'][1]['price'] is None
     assert market_client.get('/api/market/session-close?ticker=ZZTEST', headers=headers).status_code == 404
+
+
+def test_simulation_evidence_is_exact_read_only_and_independent_of_price_rows(market_client, monkeypatch):
+    import os
+    from datetime import datetime
+    from app.market_data.simulation_observations import capture
+    monkeypatch.setattr('app.research_publication.live_universe.live_universe', lambda: ['TST'])
+    path = '/api/market/simulation-observation?ticker=TST&session=2026-11-27'
+    assert market_client.get(path).status_code == 404
+    with sqlite3.connect(os.environ['ALPHA_DB_PATH']) as conn:
+        capture(conn, {'TST': [('2026-11-27T00:00:00+00:00', 100, 101, 99, 100, 1000)]},
+                fetch_started=datetime.fromisoformat('2026-11-27T18:01:00+00:00'),
+                observed_at=datetime.fromisoformat('2026-11-27T18:02:00+00:00'))
+    result = market_client.get(path)
+    assert result.status_code == 200
+    assert result.json()['open'] == '100.000000'
+    assert result.json()['modelVersion'] == 'daily_session_v1'
+    assert result.json()['calendarVersion'] == 'xnys_2020_2028_v1'
+    assert market_client.get(path.replace('2026-11-27', '2026-11-30')).status_code == 404
+    assert market_client.get(path.replace('2026-11-27', 'invalid')).status_code == 422
+    dataset = market_client.get('/api/market/daily-bars?ticker=TST&start=2026-11-25&end=2026-11-30')
+    assert dataset.status_code == 200
+    assert dataset.json()['simulationObservations'] == [result.json()]
