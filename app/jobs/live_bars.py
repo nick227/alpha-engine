@@ -98,7 +98,9 @@ def refresh(db_path: str, *, fetch: Callable[[list[str], int], dict[str, list[tu
         _write_status(db_path, rec)
         return rec
     try:
+        fetch_started = datetime.now(timezone.utc)
         fetched = fetch(tickers, FETCH_PERIOD_DAYS)
+        observed_at = datetime.now(timezone.utc)
         missing = sorted(set(tickers) - set(fetched))
         conn = sqlite3.connect(db_path, timeout=30, isolation_level=None)
         try:
@@ -107,6 +109,8 @@ def refresh(db_path: str, *, fetch: Callable[[list[str], int], dict[str, list[tu
             for t, rows in fetched.items():
                 i, c, u = upsert_daily_bars(conn, t, rows)
                 inserted, corrected, unchanged = inserted + i, corrected + c, unchanged + u
+            from app.market_data.simulation_observations import capture
+            observations = capture(conn, fetched, fetch_started=fetch_started, observed_at=observed_at)
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -115,7 +119,7 @@ def refresh(db_path: str, *, fetch: Callable[[list[str], int], dict[str, list[tu
             conn.close()
         market = max((rows[-1][0][:10] for rows in fetched.values()), default=None)
         rec = {**base, "state": "succeeded" if not missing else "partial", "missing": missing, "market_date": market,
-               "inserted": inserted, "corrected": corrected, "unchanged": unchanged,
+               "inserted": inserted, "corrected": corrected, "unchanged": unchanged, "simulation_observations": observations,
                "finished_at": datetime.now(timezone.utc).isoformat()}
     except Exception as exc:  # recorded, never silent
         rec = {**base, "state": "failed", "error": f"{type(exc).__name__}: {exc}"[:500], "finished_at": datetime.now(timezone.utc).isoformat()}
