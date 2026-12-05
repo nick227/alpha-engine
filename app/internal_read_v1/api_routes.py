@@ -829,6 +829,22 @@ def api_research_horizons(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/research/fundamentals")
+def api_research_fundamentals(
+    ticker: str | None = None,
+    as_of: str | None = None,
+    include_history: bool = False,
+) -> dict[str, Any]:
+    """Point-in-time SEC EDGAR GAAP fundamentals and pre-holdout post-filing studies
+    indexed strictly by SEC `filed` date (contract alpha-engine-fundamental-intelligence/v1)."""
+    from app.research.fundamentals import load_fundamentals
+
+    try:
+        return load_fundamentals(ticker=ticker, as_of=as_of, include_history=include_history)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/research/analogs")
 def api_research_analogs(
     request: Request,
