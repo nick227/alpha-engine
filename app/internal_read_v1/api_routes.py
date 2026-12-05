@@ -813,6 +813,32 @@ def api_research_discoveries(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/research/analogs")
+def api_research_analogs(
+    request: Request,
+    ticker: str = "SPY",
+    as_of: str | None = None,
+    horizon: int = 21,
+    top_k: int = 20,
+    mode: str = "ticker",
+) -> dict[str, Any]:
+    """Point-in-time Historical Analog Intelligence (contract alpha-engine-historical-analogs/v1).
+    Searches pre-holdout episodes thinned by >= max(21, horizon) sessions."""
+    from app.research.analogs import find_historical_analogs
+
+    try:
+        return find_historical_analogs(
+            _svc(request).store.conn,
+            ticker=ticker,
+            as_of=as_of,
+            horizon=horizon,
+            top_k=top_k,
+            mode=mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/research/grade-checks")
 async def api_research_grade_checks(request: Request) -> dict[str, Any]:
     """Stateless expectation check grading over canonical session bars and NYSE calendar
