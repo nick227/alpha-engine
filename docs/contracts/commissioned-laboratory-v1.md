@@ -18,3 +18,10 @@ Bounded experiment request queue, cryptographic pre-registration, local worker e
 2. **Lane Isolation:** Enforced via `lab_rules.check_lane()` over AST-parsed `lab_features.columns_used()` — `pit_v4` (`stock`) rejects `mac_*`, `mkt_*`, `xa_*` market-wide inputs, which belong to `sandbox_v1` (`macro`).
 3. **Deduplication & Quotas:** Active/published identical `(scenario_hash, dataset, stage)` specifications return `200 { deduplicated: true, request }` without duplicate compute. Quotas cap active queue (`25`), per-agent 24h (`10`), and per-family 7d (`20`).
 4. **Local Warehouse Storage:** `pit.db`, `observations.db`, datasets, and OOF parquet files stay strictly local under `~/alpha-research/warehouse/`; Railway persists only compact metadata and summary JSON.
+
+## Local Worker Scheduling
+
+The local worker drains up to `MAX_JOBS_PER_TICK=5` queued experiments every 5 minutes without overlapping runs via `flock`:
+
+- Runner: `scripts/linux/run_commissioned_lab_worker.sh` (logs to `~/alpha-research/warehouse/commissioned_worker.log`)
+- Cron Installer: `scripts/linux/install_commissioned_lab_schedule.sh` (idempotent `*/5 * * * *` entry tagged `# ALPHA_ENGINE_COMMISSIONED_LAB_WORKER`)
