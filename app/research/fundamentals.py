@@ -466,10 +466,12 @@ def load_fundamentals(
         entry: dict[str, Any] = {
             "ticker": sym,
             "filings_known_count": len(filings),
+            "filings_first_filed": filings[0]["filed"] if filings else None,
+            "filings_latest_filed": latest["filed"] if latest else None,
             "latest_filing": latest,
             "latest_quarterly": latest_q,
         }
-        if include_history:
+        if include_history or ticker is not None:
             entry["history"] = filings
         out_companies.append(entry)
 

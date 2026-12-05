@@ -913,6 +913,57 @@ def api_research_analogs(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/research/library")
+def api_research_library(
+    request: Request,
+    q: str | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    dataset: str | None = None,
+    lane: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Unified searchable Research Library spanning published, negative, inconclusive,
+    commissioned, and open records (contract alpha-engine-research-library/v1)."""
+    from app.research.library_service import search_research_library
+
+    try:
+        return search_research_library(
+            _svc(request).store.conn,
+            q=q,
+            category=category,
+            status=status,
+            dataset=dataset,
+            lane=lane,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/research/records/{record_id}")
+def api_research_record_detail(request: Request, record_id: str) -> dict[str, Any]:
+    """Unified scientific dossier & 1-hop knowledge graph context for a single research record
+    (contract alpha-engine-research-record/v1)."""
+    from app.research.library_service import get_research_record
+
+    out = get_research_record(_svc(request).store.conn, record_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="research record not found")
+    return out
+
+
+@router.get("/research/evaluation")
+def api_research_evaluation(request: Request) -> dict[str, Any]:
+    """Aggregate independent calibration, benchmark comparisons, dispersion base rates, and
+    check-grading rubric (contract alpha-engine-research-evaluation/v1)."""
+    from app.research.library_service import build_research_evaluation
+
+    return build_research_evaluation(_svc(request).store.conn)
+
+
 @router.post("/research/grade-checks")
 async def api_research_grade_checks(request: Request) -> dict[str, Any]:
     """Stateless expectation check grading over canonical session bars and NYSE calendar
