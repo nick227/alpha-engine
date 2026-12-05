@@ -796,6 +796,22 @@ def api_research_knowledge(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/research/grade-checks")
+async def api_research_grade_checks(request: Request) -> dict[str, Any]:
+    """Stateless expectation check grading over canonical session bars and NYSE calendar
+    (contract alpha-engine-check-grades/v1). Never writes to the database or accesses holdout data."""
+    from app.research.check_grading import CheckGradingInputError, grade_checks
+
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="invalid_json_body") from exc
+    try:
+        return grade_checks(_svc(request).store.conn, payload)
+    except CheckGradingInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/market/daily-bars")
 def api_market_daily_bars(request: Request, ticker: str, start: str, end: str) -> dict[str, Any]:
     """Clean daily session bars [date, open, high, low, close, volume] for a live-universe ticker
