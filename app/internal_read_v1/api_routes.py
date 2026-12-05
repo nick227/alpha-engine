@@ -796,6 +796,23 @@ def api_research_knowledge(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/research/discoveries")
+def api_research_discoveries(
+    category: str | None = None,
+    verdict: str | None = None,
+    lane: str | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Empirical pre-holdout discovery scan across volatility, sector, economic,
+    cross-asset, and stock-panel hypotheses (contract alpha-engine-research-discoveries/v1)."""
+    from app.research.discovery_engine import load_discoveries
+
+    try:
+        return load_discoveries(category=category, verdict=verdict, lane=lane, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/research/grade-checks")
 async def api_research_grade_checks(request: Request) -> dict[str, Any]:
     """Stateless expectation check grading over canonical session bars and NYSE calendar
