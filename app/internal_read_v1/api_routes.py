@@ -771,6 +771,31 @@ def api_research_latest(
     return latest_for_ticker(_svc(request).store.conn, ticker, mode=mode, session=session)
 
 
+@router.get("/research/knowledge")
+def api_research_knowledge(
+    request: Request,
+    as_of: str | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    tenant_id: str = "default",
+) -> dict[str, Any]:
+    """Canonical Research Knowledge Registry (alpha-engine-research-knowledge/v1). Read-only."""
+    from app.research.knowledge_registry import build_knowledge_registry
+
+    if tenant_id != "default":
+        raise HTTPException(status_code=422, detail="unsupported tenant")
+    try:
+        return build_knowledge_registry(
+            _svc(request).store.conn,
+            tenant_id=tenant_id,
+            as_of_session=as_of,
+            category=category,
+            status=status,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/market/daily-bars")
 def api_market_daily_bars(request: Request, ticker: str, start: str, end: str) -> dict[str, Any]:
     """Clean daily session bars [date, open, high, low, close, volume] for a live-universe ticker
