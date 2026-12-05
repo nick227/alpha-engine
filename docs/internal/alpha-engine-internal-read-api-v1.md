@@ -74,18 +74,6 @@ This section is the source of truth for what is currently exposed by `app/intern
 | GET | `/api/recommendations/best` | `tenant_id`, `mode`, `preference` | Single best recommendation row. |
 | GET | `/api/recommendations/{ticker}` | `tenant_id`, `mode` | Recommendation row for one ticker. |
 | GET | `/api/recommendations/under/{price_cap}` | `tenant_id`, `mode`, `preference`, `limit` | Top recommendation rows with `entryZone[1] <= price_cap`. |
-| GET | `/api/console/foundation` | `tenant_id`, `admin` | Research console system status, table counts, coverage, freshness. `admin=1` adds infrastructure. |
-| GET | `/api/console/market` | `tenant_id`, `ticker`, `timeframe`, `limit`, `offset` | Universe, latest prices, timeframes, bars. |
-| GET | `/api/console/discovery` | `tenant_id`, `strategy`, `symbol`, `as_of`, `limit`, `offset` | Seven discovery strategies, candidates, outcomes, stats. |
-| GET | `/api/console/events` | `tenant_id`, `ticker`, `limit`, `offset` | Raw events, scored events, MRA outcomes. |
-| GET | `/api/console/predictions` | `tenant_id`, `ticker`, `run_id`, `limit`, `offset` | Prediction records, runs, series, scores. |
-| GET | `/api/console/strategies` | `tenant_id`, `track`, `status`, `limit`, `offset` | Definitions, performance, regime stats, stability, evolution. |
-| GET | `/api/console/consensus` | `tenant_id`, `ticker`, `limit`, `offset` | Consensus signals, rankings, house recommendations. |
-| GET | `/api/console/ml` | `tenant_id`, `horizon`, `limit`, `offset` | Retained models, windows, factors, weights, validation. |
-| GET | `/api/console/tasks` | `tenant_id`, `admin` | Lifecycle stages plus scheduler status. `admin=1` adds host, pid, and paths on history. |
-| GET | `/api/console/tasks/{task_id}` | `tenant_id`, `admin`, `limit`, `offset` | Execution history for one task. |
-
-Field-level contract: [research-console-read-v1.md](./research-console-read-v1.md).
 
 ## Regime endpoint contract
 

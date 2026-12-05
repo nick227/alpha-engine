@@ -368,13 +368,6 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
         "allowed",
         "high",
     ),
-    EndpointSpec("api_research_data_catalog", "GET", "/api/research-data/catalog", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_research_data_inventory", "GET", "/api/research-data/inventory", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_research_data_freshness", "GET", "/api/research-data/freshness", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_research_data_ml_readiness", "GET", "/api/research-data/ml-readiness", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_research_data_lifecycle", "GET", "/api/research-data/lifecycle", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_research_data_processes", "GET", "/api/research-data/processes", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_research_data_rows", "GET", "/api/research-data/tables/{table}", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec(
         "api_market_daily_bars",
         "GET",
@@ -393,17 +386,6 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
         "allowed",
         "high",
     ),
-    EndpointSpec("api_console_brief", "GET", "/api/console/brief", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_foundation", "GET", "/api/console/foundation", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_market", "GET", "/api/console/market", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_discovery", "GET", "/api/console/discovery", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_events", "GET", "/api/console/events", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_predictions", "GET", "/api/console/predictions", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_strategies", "GET", "/api/console/strategies", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_consensus", "GET", "/api/console/consensus", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_ml", "GET", "/api/console/ml", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_tasks", "GET", "/api/console/tasks", "api_smoke", "minimal_empty", "allowed", "normal"),
-    EndpointSpec("api_console_task", "GET", "/api/console/tasks/{task_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
 )
 
 

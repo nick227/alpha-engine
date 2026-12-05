@@ -24,8 +24,6 @@ BAR_COVERAGE_SLA_RATIO = float(os.environ.get("PIPELINE_BAR_COVERAGE_SLA", "0.9"
 # These limits cannot be disabled or loosened through environment settings.
 FRESH_BAR_MAX_AGE_DAYS = 3
 RECOMMENDATION_MAX_AGE_HOURS = 72
-# consensus_signals.idempotency_key / ranking_snapshots.id prefix written by app.engine.forward_evaluation
-VALIDATED_CONSENSUS_PREFIX = "daily_consensus/v1:"
 RECOMMENDATION_MIN_COVERAGE = 0.9
 
 
@@ -333,17 +331,27 @@ def recommendation_quality(
             if run.get("runStatus") != "HEALTHY":
                 reasons.append("PIPELINE_NOT_HEALTHY")
                 reasons.extend(str(r) for r in (run.get("degradedReasons") or []))
-        # A derived health score is insufficient evidence of completion. Verified completion of the
-        # autonomous research lifecycle (research_runs) replaces the legacy pipeline's prediction_jobs
-        # run_queue record: every stage succeeded for the latest session, not behind the market, the
-        # predictions stage produced this run, evaluation finished recently.
+        # A derived health score is insufficient evidence of job completion.
+        # The queue runner records actual success/failure separately from forecast horizons.
         try:
-            from app.jobs.research_lifecycle import lifecycle_qualification
-
-            reasons.extend(lifecycle_qualification(conn, run_id=run_id, now=now,
-                                                   max_age_hours=RECOMMENDATION_MAX_AGE_HOURS))
+            job = conn.execute(
+                "SELECT * FROM prediction_jobs WHERE tenant_id = ? AND job_type = 'run_queue' "
+                "ORDER BY julianday(started_at) DESC, id DESC LIMIT 1", (tenant_id,),
+            ).fetchone()
+            if job is None:
+                reasons.append("PREDICTION_JOB_UNAVAILABLE")
+            elif job["status"] != "success":
+                reasons.append("PREDICTION_JOB_NOT_SUCCESSFUL")
+            elif not _fresh_timestamp(job["completed_at"], now):
+                reasons.append("PREDICTION_JOB_STALE_OR_INVALID")
+            elif run:
+                created = _parse_iso_utc(run["createdAt"])
+                if not (_parse_iso_utc(job["started_at"]) <= created <= _parse_iso_utc(job["completed_at"])):
+                    reasons.append("PREDICTION_JOB_RUN_MISMATCH")
+                elif job["run_id"] and job["run_id"] != run_id:
+                    reasons.append("PREDICTION_JOB_RUN_MISMATCH")
         except (sqlite3.Error, KeyError, IndexError, TypeError, ValueError, OverflowError):
-            reasons.append("LIFECYCLE_UNAVAILABLE")
+            reasons.append("PREDICTION_JOB_UNAVAILABLE")
         pipeline = signals.as_public_dict()
     else:
         reasons.extend(global_quality["suppressionReasons"])
@@ -384,12 +392,6 @@ def recommendation_quality(
                     value = row["p_final" if label == "CONSENSUS" else "score"]
                     if value is None or not math.isfinite(float(value)):
                         reasons.append(f"SYMBOL_{label}_INVALID")
-                    # statistical validation: only the evidence-gated writer (strategies with validated
-                    # forward edge) may qualify a symbol; legacy or unvalidated rows never do
-                    key = row["idempotency_key" if label == "CONSENSUS" else "id"] \
-                        if ("idempotency_key" if label == "CONSENSUS" else "id") in row.keys() else None
-                    if not str(key or "").startswith(VALIDATED_CONSENSUS_PREFIX):
-                        reasons.append(f"SYMBOL_{label}_NOT_VALIDATED")
                 if label == "PREDICTION" and (not run_id or row["run_id"] != run_id):
                     reasons.append("SYMBOL_PREDICTION_RUN_MISMATCH")
             except (sqlite3.Error, KeyError, IndexError, ValueError, TypeError):

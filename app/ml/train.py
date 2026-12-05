@@ -44,8 +44,6 @@ def train_model(
     tenant_id: str = "default",
     ridge_alpha: float = RIDGE_ALPHA,
     factors_path: str = "config/factors.yaml",
-    *,
-    purge_days: int = 0,
 ) -> Optional[str]:
     """
     Train one Ridge model for (horizon, window) and persist to ml_models.
@@ -57,9 +55,6 @@ def train_model(
 
     Returns model_id if training succeeded AND passed the baseline accuracy gate.
     Returns None if data is insufficient or accuracy gate fails.
-
-    purge_days: drop training rows dated within this many calendar days before the first
-    validation row, so no training label (a forward return) overlaps the validation period.
     """
     db_path = Path(db_path)
     conn = sqlite3.connect(str(db_path))
@@ -67,7 +62,7 @@ def train_model(
     try:
         rows = conn.execute(
             """
-            SELECT timestamp, features_json, future_return FROM ml_learning_rows
+            SELECT features_json, future_return FROM ml_learning_rows
             WHERE tenant_id = ? AND horizon = ?
               AND future_return IS NOT NULL
               AND DATE(timestamp) >= ? AND DATE(timestamp) <= ?
@@ -84,12 +79,10 @@ def train_model(
 
         # Parse and align feature dicts chronologically
         parsed: list[tuple[dict[str, float], float]] = []
-        stamps: list[str] = []
         for r in rows:
             try:
                 feats = json.loads(r["features_json"])
                 parsed.append((feats, float(r["future_return"])))
-                stamps.append(str(r["timestamp"])[:10])
             except Exception:
                 continue
 
@@ -117,13 +110,6 @@ def train_model(
 
         parsed_train = parsed[:n_train]
         parsed_val = parsed[n_train:]
-        if purge_days > 0:
-            from datetime import date as _d, timedelta as _td
-
-            cutoff = (_d.fromisoformat(stamps[n_train]) - _td(days=int(purge_days))).isoformat()
-            parsed_train = [row for row, ts in zip(parsed_train, stamps[:n_train]) if ts < cutoff]
-            if len(parsed_train) < 30:
-                return None
 
         # Build X_train and X_val
         X_train_raw = np.full((len(parsed_train), n_features), np.nan, dtype=np.float64)
@@ -278,7 +264,6 @@ def train_model(
             "validation_ic": round(val_ic, 4),
             "validation_samples": val_n,
             "train_samples": len(parsed_train),
-            "purge_days": int(purge_days),
             "accuracy_std_error": round(val_std_error, 4),
             "passed_gate": bool(passed_gate),
         }

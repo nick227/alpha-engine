@@ -187,26 +187,6 @@ def _seed_data_health_baseline(db_path: Path, *, now: datetime) -> None:
         """,
         ((now - timedelta(hours=3, minutes=30)).isoformat(), (now - timedelta(hours=2, minutes=50)).isoformat()),
     )
-    # Recommendations qualify on verified lifecycle completion and evidence-gated consensus provenance.
-    from app.core.pipeline_gates import VALIDATED_CONSENSUS_PREFIX
-    from app.jobs import research_lifecycle as lc
-
-    if "idempotency_key" not in {r[1] for r in repo.conn.execute("PRAGMA table_info(consensus_signals)")}:
-        repo.conn.execute("ALTER TABLE consensus_signals ADD COLUMN idempotency_key TEXT")  # present in production
-    repo.conn.execute("UPDATE consensus_signals SET idempotency_key = ? || ticker", (VALIDATED_CONSENSUS_PREFIX,))
-    repo.conn.execute("UPDATE ranking_snapshots SET id = ? || ticker", (VALIDATED_CONSENSUS_PREFIX,))
-    lc.ensure_schema(repo.conn)
-    session = now.date()
-    while session.weekday() >= 5:
-        session -= timedelta(days=1)
-    for i, stage in enumerate(lc.STAGE_NAMES):
-        repo.conn.execute(
-            "INSERT INTO research_runs (id, cycle_id, stage, market_session, utc_day, attempt, state, started_at, "
-            "finished_at, summary_json) VALUES (?, 'c', ?, ?, ?, 1, 'succeeded', ?, ?, ?)",
-            (f"rr_{stage}", stage, session.isoformat(), now.date().isoformat(), (now - timedelta(hours=2)).isoformat(),
-             (now - timedelta(hours=2)).isoformat(),
-             '{"run_id": "run_health_1"}' if stage == "predictions" else "{}"),
-        )
 
     repo.conn.commit()
     repo.conn.close()
