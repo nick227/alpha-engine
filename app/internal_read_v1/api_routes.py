@@ -812,6 +812,103 @@ async def api_research_grade_checks(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/research/experiments/requests")
+async def api_commissioned_experiment_submit(request: Request):
+    """Pre-register and enqueue a bounded experiment request (alpha-engine-experiment-request/v1).
+    Screen/full stages only; holdout is strictly forbidden."""
+    from fastapi.responses import JSONResponse
+
+    from app.research.commissioned_lab import CommissionedLabError, QuotaExceededError, submit_request
+
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="invalid_json_body") from exc
+    conn = _write_conn()
+    try:
+        status, out = submit_request(conn, payload)
+    except QuotaExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except CommissionedLabError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        conn.close()
+    return JSONResponse(status_code=status, content=out)
+
+
+@router.get("/research/experiments/requests")
+def api_commissioned_experiments_list(
+    request: Request,
+    status: str | None = None,
+    agent: str | None = None,
+    family: str | None = None,
+    lane: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """List pre-registered commissioned experiments and published result summaries (read-only)."""
+    from app.research.commissioned_lab import CommissionedLabError, list_requests
+
+    try:
+        return list_requests(_svc(request).store.conn, status=status, agent=agent, family=family, lane=lane, limit=limit)
+    except CommissionedLabError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/research/experiments/requests/{request_id}")
+def api_commissioned_experiment_detail(request: Request, request_id: str) -> dict[str, Any]:
+    """Fetch one pre-registered commissioned experiment and its signed result if published."""
+    from app.research.commissioned_lab import get_request
+
+    out = get_request(_svc(request).store.conn, request_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="experiment request not found")
+    return out
+
+
+@router.post("/research/experiments/worker/claim")
+async def api_commissioned_worker_claim(request: Request) -> dict[str, Any]:
+    """Ed25519-signed worker claim of the next queued commissioned experiment."""
+    from app.research.commissioned_lab import CommissionedLabError, claim_next_request
+
+    key_id, body = await _verify_worker(request)
+    try:
+        import json
+
+        payload = json.loads(body.decode("utf-8")) if body else {}
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="invalid_json_body") from exc
+    conn = _write_conn()
+    try:
+        return claim_next_request(conn, payload, key_id=key_id)
+    except CommissionedLabError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/research/experiments/worker/results")
+async def api_commissioned_worker_publish_result(request: Request):
+    """Ed25519-signed publication of a local worker lab result matching its pre-registered request."""
+    import json
+    from fastapi.responses import JSONResponse
+
+    from app.research.commissioned_lab import CommissionedLabError, publish_result
+
+    key_id, body = await _verify_worker(request)
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="invalid_json_body") from exc
+    conn = _write_conn()
+    try:
+        status, out = publish_result(conn, payload, key_id=key_id)
+    except CommissionedLabError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        conn.close()
+    return JSONResponse(status_code=status, content=out)
+
+
 @router.get("/market/daily-bars")
 def api_market_daily_bars(request: Request, ticker: str, start: str, end: str) -> dict[str, Any]:
     """Clean daily session bars [date, open, high, low, close, volume] for a live-universe ticker

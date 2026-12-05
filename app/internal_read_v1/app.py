@@ -806,7 +806,12 @@ class _InternalKeyMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         # Research-worker routes authenticate with an Ed25519 request signature, verified
         # in the route itself (it needs the exact body); they never accept the read key.
-        if request.url.path in ("/api/sync/bars", "/api/research/publications"):
+        if request.url.path in (
+            "/api/sync/bars",
+            "/api/research/publications",
+            "/api/research/experiments/worker/claim",
+            "/api/research/experiments/worker/results",
+        ):
             return await call_next(request)
         key = os.environ.get(_ENV_KEY, "").strip()
         if not key:

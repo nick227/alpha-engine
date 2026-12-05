@@ -427,10 +427,15 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_console_task", "GET", "/api/console/tasks/{task_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_market_data_core", "GET", "/api/market-data/core", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_market_data_observations", "GET", "/api/market-data/observations", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_commissioned_experiments_list", "GET", "/api/research/experiments/requests", "api_smoke", "minimal_empty", "allowed", "high"),
+    EndpointSpec("api_commissioned_experiment_detail", "GET", "/api/research/experiments/requests/{request_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
     # POST routes (registered so the inventory covers every method; smoke lanes exercise GET only)
     EndpointSpec("api_pipeline_run", "POST", "/api/pipeline/run", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_publish", "POST", "/api/research/publications", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_grade_checks", "POST", "/api/research/grade-checks", "api_smoke", "minimal_empty", "allowed", "high"),
+    EndpointSpec("api_commissioned_experiment_submit", "POST", "/api/research/experiments/requests", "api_smoke", "minimal_empty", "allowed", "high"),
+    EndpointSpec("api_commissioned_worker_claim", "POST", "/api/research/experiments/worker/claim", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_commissioned_worker_publish_result", "POST", "/api/research/experiments/worker/results", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_task_run", "POST", "/api/console/tasks/{task_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_portfolio_risk", "POST", "/api/portfolio/risk", "api_smoke", "minimal_empty", "allowed", "high"),
 )
