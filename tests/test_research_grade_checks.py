@@ -554,3 +554,100 @@ def test_http_route_auth_validation_and_statelessness(monkeypatch: pytest.Monkey
     after_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert before_bars == after_bars
     assert before_tables == after_tables
+
+
+def test_extended_metrics_relative_vix_term_realized_vol_and_fundamentals(monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = _create_db()
+    all_sessions = _nyse_slice("2026-06-01", 80)
+    anchor = all_sessions[65]
+    spy_closes = [500.0 * (1.0 + 0.002 * math.sin(i / 4.0)) for i in range(len(all_sessions))]
+    aapl_closes = [200.0 * (1.0 + 0.015 * ((i - 65) / 10.0 if i > 65 else 0.0) + 0.008 * ((-1) ** i)) for i in range(len(all_sessions))]
+    vix_closes = [18.0 + (4.0 if i >= 65 else 0.0) for i in range(len(all_sessions))]
+    vxv_closes = [20.5 for _ in all_sessions]  # inverted (22 / 20.5 = 1.073 > 1.02) on obs date
+
+    _insert_bars(conn, "SPY", all_sessions, spy_closes)
+    _insert_bars(conn, "AAPL", all_sessions, aapl_closes)
+    _insert_bars(conn, "^VIX", all_sessions, vix_closes)
+    _insert_bars(conn, "^VIX3M", all_sessions, vxv_closes)
+    conn.commit()
+
+    # Verify relative return, VIX level, VIX term structure Brier score, realized vol, AND fundamentals
+    res = CG.grade_checks(
+        conn,
+        {
+            "checks": [
+                {
+                    "id": "rel_ret",
+                    "symbol": "AAPL",
+                    "benchmarkSymbol": "SPY",
+                    "metric": "relative_return_within_range",
+                    "anchorSession": anchor,
+                    "horizonSessions": 5,
+                    "lower": -0.08,
+                    "upper": 0.12,
+                },
+                {
+                    "id": "vix_rng",
+                    "symbol": "^VIX",
+                    "metric": "vix_within_range",
+                    "anchorSession": anchor,
+                    "horizonSessions": 5,
+                    "lower": 18.0,
+                    "upper": 25.0,
+                },
+                {
+                    "id": "vix_ts",
+                    "symbol": "^VIX",
+                    "metric": "vix_term_structure_state",
+                    "anchorSession": anchor,
+                    "horizonSessions": 5,
+                    "expectedState": "inverted",
+                    "predictedProbability": 0.80,
+                },
+                {
+                    "id": "rv_rng",
+                    "symbol": "AAPL",
+                    "metric": "realized_vol_within_range",
+                    "anchorSession": anchor,
+                    "horizonSessions": 5,
+                    "lower": 0.05,
+                    "upper": 0.45,
+                },
+                {
+                    "id": "fund_op_margin",
+                    "symbol": "AAPL",
+                    "metric": "fundamental_metric_within_range",
+                    "fundamentalMetric": "operating_margin",
+                    "anchorSession": "2026-04-01",
+                    "horizonSessions": 21,
+                    "lower": 0.20,
+                    "upper": 0.40,
+                },
+            ]
+        },
+    )
+
+    assert len(res["supportedMetrics"]) == 6
+    by_id = {g["id"]: g for g in res["grades"]}
+    assert by_id["rel_ret"]["result"] == "pass"
+    assert by_id["rel_ret"]["baselineComparison"]["baselineMethod"] == "relative_vol_scaled_80_v1"
+
+    assert by_id["vix_rng"]["result"] == "pass"
+    assert by_id["vix_rng"]["observedValue"] == pytest.approx(22.0)
+
+    assert by_id["vix_ts"]["result"] == "pass"
+    assert by_id["vix_ts"]["observedState"] == "inverted"
+    assert by_id["vix_ts"]["probabilisticEvaluation"]["brierScore"] == pytest.approx((0.8 - 1.0) ** 2)
+    assert by_id["vix_ts"]["baselineComparison"]["baselineMethod"] == "vix_term_base_rate_v1"
+
+    assert by_id["rv_rng"]["result"] == "pass"
+    assert by_id["rv_rng"]["baselineComparison"]["baselineMethod"] == "rv_persistence_80_v1"
+
+    assert by_id["fund_op_margin"]["status"] == "graded"
+    assert by_id["fund_op_margin"]["result"] == "pass"
+    assert by_id["fund_op_margin"]["fundamentalFiling"]["pointInTimeKey" if "pointInTimeKey" in by_id["fund_op_margin"]["fundamentalFiling"] else "form"] in ("10-Q", "10-K")
+
+    assert res["aggregate"]["brierCount"] == 1
+    assert res["aggregate"]["meanBrierScore"] == pytest.approx(0.04)
+    assert res["aggregate"]["meanIntervalScore"] is not None
+
