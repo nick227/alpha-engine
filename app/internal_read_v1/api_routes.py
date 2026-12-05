@@ -861,6 +861,32 @@ def api_research_macro(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/research/graph")
+def api_research_graph(
+    request: Request,
+    node_type: str | None = None,
+    focus_node: str | None = None,
+    family: str | None = None,
+    status: str | None = None,
+    depth: int = 1,
+) -> dict[str, Any]:
+    """Scientific Knowledge Graph linking hypotheses, datasets, experiments,
+    findings, discoveries, and open questions (contract alpha-engine-scientific-knowledge-graph/v1)."""
+    from app.research.knowledge_graph import build_knowledge_graph
+
+    try:
+        return build_knowledge_graph(
+            _svc(request).store.conn,
+            node_type=node_type,
+            focus_node=focus_node,
+            family=family,
+            status=status,
+            depth=depth,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/research/analogs")
 def api_research_analogs(
     request: Request,
