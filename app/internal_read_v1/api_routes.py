@@ -813,6 +813,22 @@ def api_research_discoveries(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/research/horizons")
+def api_research_horizons(
+    horizon: int | None = None,
+    asset_class: str | None = None,
+    entity: str | None = None,
+) -> dict[str, Any]:
+    """Multi-Horizon empirical scaling, range calibration, and distributional analysis
+    across daily (1s), weekly (5s), monthly (21s), and quarterly (63s) horizons."""
+    from app.research.multi_horizon import load_multi_horizon
+
+    try:
+        return load_multi_horizon(horizon=horizon, asset_class=asset_class, entity=entity)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/research/analogs")
 def api_research_analogs(
     request: Request,
