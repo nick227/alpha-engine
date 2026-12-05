@@ -197,3 +197,84 @@ def test_knowledge_route_auth_filters_and_as_of_cutoff(tmp_path: Path, monkeypat
         assert client.get("/api/research/knowledge?as_of=2026-13-99", headers={"X-Internal-Key": "test-secret-key"}).status_code == 422
         assert client.get("/api/research/knowledge?category=invalid", headers={"X-Internal-Key": "test-secret-key"}).status_code == 422
         assert client.get("/api/research/knowledge?status=invalid", headers={"X-Internal-Key": "test-secret-key"}).status_code == 422
+
+
+def test_auto_publication_of_discoveries_studies_commissioned_results_and_unresolved_questions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.testclient import TestClient
+    from app.db.repository import AlphaRepository
+    from app.research import commissioned_lab as CL
+    from app.research import publish_registry as PR
+
+    pub_check = PR.verify_artifacts()
+    assert pub_check["status"] == "verified"
+    assert pub_check["dangling_edges"] == 0
+
+    db = tmp_path / "pub_reg.db"
+    repo = AlphaRepository(db_path=str(db))
+    _, sub = CL.submit_request(
+        repo.conn,
+        {
+            "requested_by_agent": "marcus",
+            "hypothesis": "Auto-publish negative result into Knowledge Registry upon completion.",
+            "family": "auto_pub_test",
+            "lane": "macro",
+            "dataset": "sandbox_v1",
+            "target": "range_5s",
+            "method": "ridge",
+            "baseline": "price_range_v2",
+            "horizon": 5,
+            "inputs": ["vol21", "mac_VIXCLS"],
+            "stage": "full",
+        },
+    )
+    req = sub["request"]
+    CL.publish_result(
+        repo.conn,
+        {
+            "contract": CL.RESULT_CONTRACT,
+            "request_id": req["request_id"],
+            "preregistration_hash": req["preregistration_hash"],
+            "scenario_hash": req["scenario_hash"],
+            "dataset_hash": "sha_sandbox_v1",
+            "run_id": "run_pub_reg_01",
+            "worker_id": "local-1",
+            "stage": "full",
+            "status": "completed",
+            "folds": 25,
+            "sample": {"rows": 5000, "dates": 500, "independent_dates": 100},
+            "metrics": {"interval_score": 0.13},
+            "baseline": {"interval_score": 0.11},
+            "vs_baseline": {"diff": 0.02, "t": 1.9, "independent_dates": 100, "better": False},
+            "holdout_used": False,
+        },
+        key_id="lab-worker-1",
+    )
+    repo.conn.close()
+
+    monkeypatch.setenv("ALPHA_DB_PATH", str(db))
+    monkeypatch.setenv("INTERNAL_READ_KEY", "pub-reg-key")
+    monkeypatch.delenv("INTERNAL_READ_INSECURE", raising=False)
+    from app.internal_read_v1.app import app
+
+    with TestClient(app) as client:
+        r = client.get("/api/research/knowledge", headers={"X-Internal-Key": "pub-reg-key"})
+        assert r.status_code == 200
+        body = r.json()
+        cats = {f["category"] for f in body["findings"]}
+        for expected in (
+            "commissioned_experiment",
+            "empirical_discovery",
+            "multi_horizon_study",
+            "fundamental_study",
+            "macro_study",
+            "unresolved_question",
+        ):
+            assert expected in cats
+        assert body["summary"]["commissioned_experiments_published"] == 1
+        assert body["summary"]["discoveries_supported"] >= 1
+        assert body["summary"]["discoveries_not_supported"] >= 1
+        assert body["summary"]["unresolved_questions_count"] >= 1
+        assert body["laboratory_publications"]["graph_sha256"]
+

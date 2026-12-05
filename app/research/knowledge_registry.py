@@ -33,6 +33,12 @@ VALID_CATEGORIES = (
     "forward_strategy",
     "lab_experiment",
     "closed_path",
+    "commissioned_experiment",
+    "empirical_discovery",
+    "multi_horizon_study",
+    "fundamental_study",
+    "macro_study",
+    "unresolved_question",
 )
 VALID_STATUSES = ("supported", "unsupported", "experimental", "closed", "calibration")
 
@@ -542,6 +548,168 @@ def build_knowledge_registry(
                 }
             )
 
+    # 6. Auto-published commissioned experiments (live SQLite) + MR2/MR4/MR5/MR6 studies + unresolved questions
+    commissioned_published = 0
+    if conn is not None and table_present(conn, "commissioned_experiment_results") and table_present(conn, "commissioned_experiments"):
+        c_rows = conn.execute(
+            "SELECT r.result_id, r.request_id, r.run_id, r.verdict, r.published_at, r.summary_json, "
+            "e.requested_by_agent, e.hypothesis, e.family, e.dataset, e.target, e.horizon, e.stage "
+            "FROM commissioned_experiment_results r "
+            "JOIN commissioned_experiments e ON e.request_id = r.request_id "
+            "ORDER BY r.published_at DESC LIMIT 50"
+        ).fetchall()
+        for res_id, req_id, run_id, verdict, pub_at, sum_json, agent, hyp, fam, ds, tgt, h, st in c_rows:
+            if cutoff and str(pub_at) > cutoff:
+                continue
+            commissioned_published += 1
+            sum_obj = json.loads(sum_json)
+            v_str = str(verdict or "").lower()
+            mapped_status = "supported" if v_str == "supported" else ("unsupported" if v_str in ("not_supported", "error") else "experimental")
+            findings.append(
+                {
+                    "id": f"commissioned:{res_id}",
+                    "category": "commissioned_experiment",
+                    "title": f"[{agent}] {hyp[:110]}",
+                    "status": mapped_status,
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": int(h) if h is not None else None,
+                    "sample": sum_obj.get("sample") or {"dataset": ds, "stage": st, "family": fam},
+                    "metrics": {
+                        "verdict": verdict,
+                        "metrics": sum_obj.get("metrics"),
+                        "baseline": sum_obj.get("baseline"),
+                        "vs_baseline": sum_obj.get("vs_baseline"),
+                        "family_trials_at_run": sum_obj.get("family_trials_at_run"),
+                    },
+                    "limitations": list(sum_obj.get("limitations") or []),
+                    "source_ref": f"alpha-engine:lab-run:{run_id}",
+                }
+            )
+
+    from app.research import discovery_engine as DE
+    from app.research import fundamentals as FN
+    from app.research import knowledge_graph as KG
+    from app.research import macro_intelligence as MI
+    from app.research import multi_horizon as MH
+
+    disc_data = DE.load_discoveries(findings_path=DE.FINDINGS_FILE, limit=100)
+    disc_supported = 0
+    disc_unsupported = 0
+    if disc_data.get("status") == "available":
+        for d in disc_data.get("discoveries") or []:
+            dv = str(d.get("verdict") or "not_supported")
+            if dv == "supported":
+                d_stat = "supported"
+                disc_supported += 1
+            elif dv == "tentative":
+                d_stat = "experimental"
+            else:
+                d_stat = "unsupported"
+                disc_unsupported += 1
+            findings.append(
+                {
+                    "id": f"discovery:{d['id']}",
+                    "category": "empirical_discovery",
+                    "title": str(d.get("hypothesis") or d["id"]),
+                    "status": d_stat,
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": d.get("horizon_sessions"),
+                    "sample": {
+                        "dataset": d.get("dataset"),
+                        "lane": d.get("lane"),
+                        "independent_episodes": d.get("independent_episodes"),
+                    },
+                    "metrics": {
+                        "effect": d.get("effect"),
+                        "t_nw": d.get("t_nw"),
+                        "p_value": d.get("p_value"),
+                        "p_holm": d.get("p_holm"),
+                        "split_half_consistent": d.get("split_half_consistent"),
+                    },
+                    "limitations": list(disc_data.get("limitations") or []),
+                    "source_ref": f"alpha-engine:discovery:{d['id']}",
+                }
+            )
+
+    mh_data = MH.load_multi_horizon(science_path=MH.SCIENCE_FILE)
+    if mh_data.get("status") == "available":
+        for hs in mh_data.get("horizon_summary") or []:
+            h = int(hs["horizon_sessions"])
+            n_sig = int(hs.get("holm_significant_non_random_walk") or 0)
+            findings.append(
+                {
+                    "id": f"horizon_study:{h}s",
+                    "category": "multi_horizon_study",
+                    "title": f"Multi-horizon {h}s ({hs.get('horizon_label')}) scaling & 80% calibration",
+                    "status": "supported" if n_sig > 0 else "calibration",
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": h,
+                    "sample": {"entities_evaluated": hs.get("entities_evaluated")},
+                    "metrics": hs,
+                    "limitations": list(mh_data.get("limitations") or []),
+                    "source_ref": f"alpha-engine:multi-horizon:{h}s",
+                }
+            )
+
+    fn_data = FN.load_fundamentals(fundamentals_path=FN.FUNDAMENTALS_FILE)
+    if fn_data.get("status") == "available":
+        for st in fn_data.get("empirical_studies") or []:
+            sv = str(st.get("verdict") or "not_supported")
+            findings.append(
+                {
+                    "id": f"fundamental_study:{st['id']}",
+                    "category": "fundamental_study",
+                    "title": str(st.get("hypothesis") or st["id"]),
+                    "status": "supported" if sv == "supported" else ("experimental" if sv == "insufficient_sample" else "unsupported"),
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": 21 if "21s" in str(st["id"]) else 5,
+                    "sample": {"n_high": st.get("n_high"), "n_low": st.get("n_low")},
+                    "metrics": {k: st.get(k) for k in ("diff", "t_stat", "p_value", "verdict") if st.get(k) is not None},
+                    "limitations": list(fn_data.get("limitations") or []),
+                    "source_ref": f"alpha-engine:fundamental-study:{st['id']}",
+                }
+            )
+
+    mi_data = MI.load_macro_intelligence(macro_path=MI.MACRO_FILE)
+    if mi_data.get("status") == "available":
+        for ctr in (mi_data.get("regime_contrasts") or [])[:12]:
+            cv = str(ctr.get("verdict") or "not_supported")
+            findings.append(
+                {
+                    "id": f"macro_study:{ctr['id']}",
+                    "category": "macro_study",
+                    "title": f"{ctr['asset']} {ctr['horizon_sessions']}s {ctr['regime_type']} ({ctr['high_regime']} vs {ctr['low_regime']})",
+                    "status": "supported" if cv == "supported" else ("experimental" if cv == "tentative" else "unsupported"),
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": ctr.get("horizon_sessions"),
+                    "sample": {"episodes_high": ctr.get("episodes_high"), "episodes_low": ctr.get("episodes_low")},
+                    "metrics": {k: ctr.get(k) for k in ("diff", "t_stat", "p_value", "p_holm") if ctr.get(k) is not None},
+                    "limitations": list(mi_data.get("limitations") or []),
+                    "source_ref": f"alpha-engine:macro-study:{ctr['id']}",
+                }
+            )
+
+    graph = KG.build_knowledge_graph(conn)
+    unresolved_count = 0
+    for q_node in graph.get("nodes") or []:
+        if q_node.get("node_type") != "open_question":
+            continue
+        unresolved_count += 1
+        findings.append(
+            {
+                "id": str(q_node["id"]),
+                "category": "unresolved_question",
+                "title": str(q_node.get("label") or q_node["id"]),
+                "status": "experimental",
+                "evidence_kind": "historical_simulation",
+                "horizon_sessions": None,
+                "sample": {"family": q_node.get("family")},
+                "metrics": {"status": q_node.get("status")},
+                "limitations": ["Open scientific question derived from tentative results or insufficient pre-holdout sample."],
+                "source_ref": str(q_node.get("source_ref") or f"alpha-engine:{q_node['id']}"),
+            }
+        )
+
     filtered = [
         f
         for f in findings
@@ -570,10 +738,24 @@ def build_knowledge_registry(
             "base_rate_std_dispersion_differences": br.get("cells_std_spread_differs") if br else 0,
             "closed_paths_count": len(closed_paths),
             "lab_experiments_recorded": len(recent_runs),
+            "commissioned_experiments_published": commissioned_published,
+            "discoveries_supported": disc_supported,
+            "discoveries_not_supported": disc_unsupported,
+            "unresolved_questions_count": unresolved_count,
+            "knowledge_graph_nodes": graph["summary"]["total_nodes"],
+            "knowledge_graph_edges": graph["summary"]["total_edges"],
         },
         "findings": filtered,
         "calibrated_ranges": calibrated_ranges,
         "base_rates": br,
+        "laboratory_publications": {
+            "graph_contract": graph["contract"],
+            "graph_sha256": graph["graph_sha256"],
+            "discovery_sha256": disc_data.get("artifact_sha256"),
+            "horizon_sha256": mh_data.get("artifact_sha256"),
+            "fundamentals_sha256": fn_data.get("artifact_sha256"),
+            "macro_sha256": mi_data.get("artifact_sha256"),
+        },
         "experiments": {
             "holdout_governance": holdout_gov,
             "family_trials": family_trials,
