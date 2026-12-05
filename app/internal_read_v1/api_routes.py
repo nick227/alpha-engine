@@ -813,6 +813,54 @@ def api_research_discoveries(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/research/horizons")
+def api_research_horizons(
+    horizon: int | None = None,
+    asset_class: str | None = None,
+    entity: str | None = None,
+) -> dict[str, Any]:
+    """Multi-Horizon empirical scaling, range calibration, and distributional analysis
+    across daily (1s), weekly (5s), monthly (21s), and quarterly (63s) horizons."""
+    from app.research.multi_horizon import load_multi_horizon
+
+    try:
+        return load_multi_horizon(horizon=horizon, asset_class=asset_class, entity=entity)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/research/fundamentals")
+def api_research_fundamentals(
+    ticker: str | None = None,
+    as_of: str | None = None,
+    include_history: bool = False,
+) -> dict[str, Any]:
+    """Point-in-time SEC EDGAR GAAP fundamentals and pre-holdout post-filing studies
+    indexed strictly by SEC `filed` date (contract alpha-engine-fundamental-intelligence/v1)."""
+    from app.research.fundamentals import load_fundamentals
+
+    try:
+        return load_fundamentals(ticker=ticker, as_of=as_of, include_history=include_history)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/research/macro")
+def api_research_macro(
+    regime_type: str | None = None,
+    asset: str | None = None,
+    horizon: int | None = None,
+) -> dict[str, Any]:
+    """Point-in-time ALFRED macroeconomic regimes & cross-asset factor sensitivities
+    strictly before holdout (contract alpha-engine-macro-intelligence/v1)."""
+    from app.research.macro_intelligence import load_macro_intelligence
+
+    try:
+        return load_macro_intelligence(regime_type=regime_type, asset=asset, horizon=horizon)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/research/analogs")
 def api_research_analogs(
     request: Request,

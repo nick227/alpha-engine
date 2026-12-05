@@ -55,9 +55,12 @@ TEST_BLOCK = 63
 HOLDOUT_MONTHS = 6
 ALPHA = 0.2                                   # 80% intervals
 TARGETS: dict[str, dict[str, Any]] = {
+    "range_1s": {"kind": "range", "h": 1, "ret": "y1", "baselines": ("price_range_v2",)},
     "range_5s": {"kind": "range", "h": 5, "ret": "y5", "baselines": ("price_range_v2",)},
     "range_21s": {"kind": "range", "h": 21, "ret": "y21", "baselines": ("price_range_v2",)},
+    "range_63s": {"kind": "range", "h": 63, "ret": "y63", "baselines": ("price_range_v2",)},
     "rank_5s": {"kind": "rank", "h": 5, "ret": "y5", "baselines": ("zero",)},
+    "rank_21s": {"kind": "rank", "h": 21, "ret": "y21", "baselines": ("zero",)},
     "bigmove_5s": {"kind": "binary", "h": 5, "ret": "y5", "baselines": ("base_rate",)},
 }
 METHODS = ("scale", "ridge", "lightgbm", "lightgbm_quantile", "knn")
