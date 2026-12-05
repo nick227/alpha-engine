@@ -28,6 +28,9 @@ from app.research_publication.service import load_bars
 
 CONTRACT = "alpha-engine-market-research/v1.2"
 VIX_ELEVATED, VIX_STRESSED = 20.0, 30.0       # summary wording only: calm < 20 <= elevated < 30 <= stressed
+TERM_STRUCTURE_CONTANGO_MAX = 0.98
+TERM_STRUCTURE_INVERTED_MIN = 1.02
+VOL_SPREAD_ALIGNED_BAND = 3.0                # vol points: |VIX - SPY 21d realized| < 3 -> aligned
 RANGE_HORIZONS = (5, 21)
 
 
@@ -143,6 +146,75 @@ def _close_on(conn: sqlite3.Connection, symbol: str, session: str, last: int = 1
     return [float(r[1]) for r in rows]
 
 
+def _market_state_interpretations(out: dict) -> tuple[dict, list[str]]:
+    """Deterministic research facts for marketState; keys are emitted only when underlying inputs exist."""
+    interpretations: dict = {}
+    if "vixClose" in out:
+        vix = float(out["vixClose"])
+        level = "calm" if vix < VIX_ELEVATED else "elevated" if vix < VIX_STRESSED else "stressed"
+        bucket = "<15" if vix < 15.0 else "15-25" if vix <= 25.0 else ">25"
+        interpretations["volatilityLevel"] = {
+            "state": level,
+            "baseRateBucket": bucket,
+            "thresholds": {"elevatedAt": VIX_ELEVATED, "stressedAt": VIX_STRESSED},
+            "fact": (
+                f"VIX closed at {vix:.2f}, in the {level} volatility band "
+                f"(thresholds: <{VIX_ELEVATED:.0f} calm, {VIX_ELEVATED:.0f}-{VIX_STRESSED:.0f} elevated, "
+                f">={VIX_STRESSED:.0f} stressed; base-rate bucket {bucket})."
+            ),
+        }
+    if "vixToVix3m" in out:
+        ratio = float(out["vixToVix3m"])
+        if ratio < TERM_STRUCTURE_CONTANGO_MAX:
+            ts_state = "contango"
+            ts_desc = "contango (3-month implied volatility exceeds near-term VIX; normal upward-sloping term structure)"
+        elif ratio > TERM_STRUCTURE_INVERTED_MIN:
+            ts_state = "inverted"
+            ts_desc = "inverted / backwardated (near-term VIX exceeds 3-month implied volatility; near-term stress)"
+        else:
+            ts_state = "flat"
+            ts_desc = "flat (near-term VIX and 3-month VIX3M are near parity)"
+        interpretations["termStructure"] = {
+            "state": ts_state,
+            "ratio": round(ratio, 4),
+            "aboveParity": ratio > 1.0,
+            "thresholds": {
+                "contangoBelow": TERM_STRUCTURE_CONTANGO_MAX,
+                "invertedAbove": TERM_STRUCTURE_INVERTED_MIN,
+            },
+            "fact": (
+                f"VIX/VIX3M ratio is {ratio:.4f} ({ts_desc}; "
+                f"ratio < {TERM_STRUCTURE_CONTANGO_MAX:.2f} is contango, "
+                f"> {TERM_STRUCTURE_INVERTED_MIN:.2f} is inverted)."
+            ),
+        }
+    if "vixClose" in out and "spyRealizedVol21" in out:
+        vix_pct = float(out["vixClose"])
+        realized_pct = float(out["spyRealizedVol21"]) * 100.0
+        spread = round(vix_pct - realized_pct, 2)
+        if spread >= VOL_SPREAD_ALIGNED_BAND:
+            vr_state = "implied_above_realized"
+            vr_desc = "implied volatility trades at a premium above 21-session realized volatility"
+        elif spread <= -VOL_SPREAD_ALIGNED_BAND:
+            vr_state = "realized_above_implied"
+            vr_desc = "21-session realized volatility exceeds VIX implied volatility"
+        else:
+            vr_state = "aligned"
+            vr_desc = "VIX implied volatility and 21-session SPY realized volatility are aligned"
+        interpretations["impliedVsRealized"] = {
+            "state": vr_state,
+            "vixImpliedVolPct": round(vix_pct, 2),
+            "spyRealizedVol21Pct": round(realized_pct, 2),
+            "spreadVolPoints": spread,
+            "alignedBandVolPoints": VOL_SPREAD_ALIGNED_BAND,
+            "fact": (
+                f"VIX implied volatility ({vix_pct:.2f}%) vs SPY 21-session annualized realized volatility "
+                f"({realized_pct:.2f}%) is a {spread:+.2f} vol-point spread ({vr_desc})."
+            ),
+        }
+    return interpretations, [item["fact"] for item in interpretations.values()]
+
+
 def _market_state(conn: sqlite3.Connection, session: str) -> dict | None:
     from app.internal_read_v1.research_console.common import table_present
 
@@ -161,7 +233,10 @@ def _market_state(conn: sqlite3.Connection, session: str) -> dict | None:
         out["spyRealizedVol21"] = math.sqrt(sum((x - mean) ** 2 for x in r) / (len(r) - 1) * 252)
     if not out:
         return None
+    interpretations, facts = _market_state_interpretations(out)
     return {"asOfSession": session, **out,
+            "interpretations": interpretations,
+            "researchFacts": facts,
             "units": {"vixClose": "index points", "vixToVix3m": "ratio (> 1: near-term stress above 3-month)",
                       "spyRealizedVol21": "annualized standard deviation of 21 daily returns"}}
 
