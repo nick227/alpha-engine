@@ -165,3 +165,49 @@ def test_route_accepts_forecast_universe_tickers_and_keeps_404_for_unknown(monke
         assert c.get("/api/market/research-context", params={"ticker": "NFLX", "session": S1}).status_code == 404
         assert c.get("/api/market/research-context", params={"ticker": "ZZZZ", "session": S1}).status_code == 404
         assert c.get("/api/market/research-context", params={"ticker": "SPY", "session": S1}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "vix,vix3m,expected_ts",
+    [
+        (16.0, 19.0, "contango"),
+        (20.0, 20.0, "flat"),
+        (25.0, 22.0, "inverted"),
+    ],
+)
+def test_market_state_interpretations_and_missing_omission(
+    vix: float, vix3m: float, expected_ts: str
+) -> None:
+    conn = _db(market=False, perf=False)
+    for k, r in enumerate(_bars(S1, 30)):
+        conn.execute(
+            "INSERT INTO price_bars VALUES ('default', '^VIX', '1d', ?, ?, ?, ?, ?, 0)",
+            (r[0] + "T00:00:00+00:00", vix, vix, vix, vix),
+        )
+        conn.execute(
+            "INSERT INTO price_bars VALUES ('default', '^VIX3M', '1d', ?, ?, ?, ?, ?, 0)",
+            (r[0] + "T00:00:00+00:00", vix3m, vix3m, vix3m, vix3m),
+        )
+        spy_c = 500.0 * (1.0 + 0.004 * ((-1) ** k))
+        conn.execute(
+            "INSERT INTO price_bars VALUES ('default', 'SPY', '1d', ?, ?, ?, ?, ?, 0)",
+            (r[0] + "T00:00:00+00:00", spy_c, spy_c, spy_c, spy_c),
+        )
+    conn.commit()
+    ms = build_market_research(conn, ticker="AAPL", session=S1, bars_loader=_loader(S1))["marketState"]
+    interp = ms["interpretations"]
+    assert interp["termStructure"]["state"] == expected_ts
+    assert interp["termStructure"]["aboveParity"] is (vix > vix3m)
+    assert "volatilityLevel" in interp
+    assert "impliedVsRealized" in interp
+    assert len(ms["researchFacts"]) == 3
+
+    # Verify VIX-only omits termStructure & impliedVsRealized completely
+    vix_only = _db(market=False, perf=False)
+    for r in _bars(S1, 3):
+        vix_only.execute("INSERT INTO price_bars VALUES ('default', '^VIX', '1d', ?, 31, 31, 31, 31, 0)", (r[0],))
+    vix_only.commit()
+    ms2 = build_market_research(vix_only, ticker="AAPL", session=S1, bars_loader=_loader(S1))["marketState"]
+    assert set(ms2["interpretations"]) == {"volatilityLevel"}
+    assert ms2["interpretations"]["volatilityLevel"]["state"] == "stressed"
+    assert len(ms2["researchFacts"]) == 1
