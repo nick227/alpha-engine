@@ -1,0 +1,1607 @@
+{
+ "schema": "lab-ledger-snapshot/v1",
+ "packaged_at": "2026-12-05T16:06:54+00:00",
+ "holdout_governance": {
+  "lock_from": "2026-05-28",
+  "lanes": [
+   "stock",
+   "macro",
+   "any"
+  ],
+  "market_prefixes": [
+   "mac_",
+   "mkt_",
+   "xa_"
+  ],
+  "policy": "rolling_monthly_single_use",
+  "agent_holdout_access": "forbidden",
+  "spent_periods": [
+   {
+    "period": "2026-05-28..2026-11-30",
+    "first_day": "2026-05-28",
+    "last_day": "2026-11-30",
+    "run_id": "run_6927041435e6",
+    "scenario_id": "state_cluster_range5",
+    "spent_at": "2026-12-01T11:15:10+00:00"
+   }
+  ]
+ },
+ "family_trials": [
+  {
+   "family": "base_rates",
+   "trials": 1616,
+   "holdout_trials": 0
+  },
+  {
+   "family": "market_vol_scale",
+   "trials": 14,
+   "holdout_trials": 0
+  },
+  {
+   "family": "vol_estimators",
+   "trials": 14,
+   "holdout_trials": 0
+  },
+  {
+   "family": "calibration",
+   "trials": 11,
+   "holdout_trials": 0
+  },
+  {
+   "family": "attention",
+   "trials": 7,
+   "holdout_trials": 0
+  },
+  {
+   "family": "state_v2",
+   "trials": 7,
+   "holdout_trials": 1
+  },
+  {
+   "family": "fm_zero_shot",
+   "trials": 5,
+   "holdout_trials": 0
+  },
+  {
+   "family": "knn_conformal",
+   "trials": 5,
+   "holdout_trials": 0
+  },
+  {
+   "family": "combine",
+   "trials": 2,
+   "holdout_trials": 0
+  },
+  {
+   "family": "price_reversal",
+   "trials": 2,
+   "holdout_trials": 0
+  }
+ ],
+ "closed_paths": [
+  {
+   "id": "fm_zero_shot:closed",
+   "family": "fm_zero_shot",
+   "target": "range_5s",
+   "lane": "any",
+   "reason": "Chronos-Bolt small zero-shot worse than v2 alone (+1.43% 5s, +2.36% 21s); blend ~0 weight; reopen only for a newer model whose weights predate the test window",
+   "created_at": "2026-12-01T11:15:53+00:00",
+   "source_ref": "alpha-engine:lab-closed:fm_zero_shot:closed"
+  },
+  {
+   "id": "knn_conformal:stock_closed",
+   "family": "knn_conformal",
+   "target": "range_5s,range_21s",
+   "lane": "stock",
+   "reason": "kNN ranges improve the macro sandbox (-3.2% interval score) but underperform price_range/v2 on the survivorship-free stock panel (+2.2% worse); closed for stocks (docs/research/2026-12-01-knn-conformal.md).",
+   "created_at": "2026-12-01T11:51:43+00:00",
+   "source_ref": "alpha-engine:lab-closed:knn_conformal:stock_closed"
+  }
+ ],
+ "experiments": [
+  {
+   "run_id": "run_5c10a72514b6",
+   "scenario_id": "knn_k200_range5",
+   "family": "knn_conformal",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "02814e0d6f322f8928c11bd5ebd075823f0a1023",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.22358304445572846,
+    "coverage80": 0.7352374324107286,
+    "median_width": 0.10442918242282703,
+    "vs_baseline": {
+     "diff": 0.004836511268327939,
+     "t": 2.15795913314213,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T11:51:43+00:00"
+  },
+  {
+   "run_id": "run_59a3d6edd2cf",
+   "scenario_id": "knn_k200_range21",
+   "family": "knn_conformal",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "ba160aba7b60",
+   "code_commit": "9b71892779cb69d9bf7b166eef7b368d32b2ddc1",
+   "folds": 73,
+   "metrics": {
+    "rows": 87067,
+    "dates": 4572,
+    "independent_dates": 218,
+    "interval_score": 0.21226978944173827,
+    "coverage80": 0.7929180975570538,
+    "median_width": 0.11168099629516581,
+    "vs_baseline": {
+     "diff": -0.0027738223182869185,
+     "t": -1.0346256607108553,
+     "independent_dates": 218,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 87067,
+    "dates": 4572,
+    "independent_dates": 218,
+    "interval_score": 0.21504361176002523,
+    "coverage80": 0.7995336924437502,
+    "median_width": 0.11235959336529831
+   },
+   "created_at": "2026-12-01T11:48:19+00:00"
+  },
+  {
+   "run_id": "run_6b6248710807",
+   "scenario_id": "knn_k200_range5",
+   "family": "knn_conformal",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "ba160aba7b60",
+   "code_commit": "9b71892779cb69d9bf7b166eef7b368d32b2ddc1",
+   "folds": 73,
+   "metrics": {
+    "rows": 90102,
+    "dates": 4572,
+    "independent_dates": 915,
+    "interval_score": 0.10381702617690482,
+    "coverage80": 0.7936116845353044,
+    "median_width": 0.053362852934661684,
+    "vs_baseline": {
+     "diff": -0.00339736351068827,
+     "t": -3.6352184653870996,
+     "independent_dates": 915,
+     "better": true
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 90102,
+    "dates": 4572,
+    "independent_dates": 915,
+    "interval_score": 0.10721438968759307,
+    "coverage80": 0.8063528001598189,
+    "median_width": 0.05511940049846667
+   },
+   "created_at": "2026-12-01T11:36:51+00:00"
+  },
+  {
+   "run_id": "run_183c8e7e22d5",
+   "scenario_id": "knn_k50_range21",
+   "family": "knn_conformal",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "ba160aba7b60",
+   "code_commit": "9b71892779cb69d9bf7b166eef7b368d32b2ddc1",
+   "folds": 73,
+   "metrics": {
+    "rows": 87067,
+    "dates": 4572,
+    "independent_dates": 218,
+    "interval_score": 0.21669655032402596,
+    "coverage80": 0.7862450756314103,
+    "median_width": 0.11190167043620593,
+    "vs_baseline": {
+     "diff": 0.0016529385640007643,
+     "t": 0.744171798957773,
+     "independent_dates": 218,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 87067,
+    "dates": 4572,
+    "independent_dates": 218,
+    "interval_score": 0.21504361176002523,
+    "coverage80": 0.7995336924437502,
+    "median_width": 0.11235959336529831
+   },
+   "created_at": "2026-12-01T11:25:49+00:00"
+  },
+  {
+   "run_id": "run_1a701b9cd7d5",
+   "scenario_id": "knn_k50_range5",
+   "family": "knn_conformal",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "ba160aba7b60",
+   "code_commit": "9b71892779cb69d9bf7b166eef7b368d32b2ddc1",
+   "folds": 73,
+   "metrics": {
+    "rows": 90102,
+    "dates": 4572,
+    "independent_dates": 915,
+    "interval_score": 0.10541532214522197,
+    "coverage80": 0.7918803134225655,
+    "median_width": 0.053475189046709636,
+    "vs_baseline": {
+     "diff": -0.001799067542371121,
+     "t": -1.932499197478755,
+     "independent_dates": 915,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 90102,
+    "dates": 4572,
+    "independent_dates": 915,
+    "interval_score": 0.10721438968759307,
+    "coverage80": 0.8063528001598189,
+    "median_width": 0.05511940049846667
+   },
+   "created_at": "2026-12-01T11:21:14+00:00"
+  },
+  {
+   "run_id": "run_6927041435e6",
+   "scenario_id": "state_cluster_range5",
+   "family": "state_v2",
+   "target": "range_5s",
+   "stage": "holdout",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "df5e5f82b062c9c28e30c72e194593dde9fefad3",
+   "folds": 1,
+   "metrics": {
+    "rows": 122878,
+    "dates": 123,
+    "independent_dates": 25,
+    "interval_score": 0.221974152651397,
+    "coverage80": 0.7751509627435342,
+    "median_width": 0.12243539789116291,
+    "vs_baseline": {
+     "diff": -0.00022026485914574195,
+     "t": 0.002675276365503252,
+     "independent_dates": 25,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 122878,
+    "dates": 123,
+    "independent_dates": 25,
+    "interval_score": 0.22219441751054278,
+    "coverage80": 0.7740034831296082,
+    "median_width": 0.1219353935440725
+   },
+   "created_at": "2026-12-01T11:15:10+00:00"
+  },
+  {
+   "run_id": "run_8e1bfbc3ef36",
+   "scenario_id": "mkt_twopart_scale_range5",
+   "family": "market_vol_scale",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "ba160aba7b60",
+   "code_commit": "ca3f3fc90ef1848791e6ee31c7655231335761b3+dirty",
+   "folds": 73,
+   "metrics": {
+    "rows": 90102,
+    "dates": 4572,
+    "independent_dates": 915,
+    "interval_score": 0.10386644137182181,
+    "coverage80": 0.8014805442720473,
+    "median_width": 0.05655803355308814,
+    "vs_baseline": {
+     "diff": -0.003347948315771258,
+     "t": -3.3025569932968524,
+     "independent_dates": 915,
+     "better": true
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 90102,
+    "dates": 4572,
+    "independent_dates": 915,
+    "interval_score": 0.10721438968759307,
+    "coverage80": 0.8063528001598189,
+    "median_width": 0.05511940049846667
+   },
+   "created_at": "2026-12-01T09:57:55+00:00"
+  },
+  {
+   "run_id": "run_3ca417553c5f",
+   "scenario_id": "mkt_twopart_scale_range21",
+   "family": "market_vol_scale",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "ba160aba7b60",
+   "code_commit": "ca3f3fc90ef1848791e6ee31c7655231335761b3+dirty",
+   "folds": 73,
+   "metrics": {
+    "rows": 87067,
+    "dates": 4572,
+    "independent_dates": 218,
+    "interval_score": 0.2098153970053201,
+    "coverage80": 0.7952955769694603,
+    "median_width": 0.11468815395464162,
+    "vs_baseline": {
+     "diff": -0.005228214754705113,
+     "t": -1.867379300523315,
+     "independent_dates": 218,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 87067,
+    "dates": 4572,
+    "independent_dates": 218,
+    "interval_score": 0.21504361176002523,
+    "coverage80": 0.7995336924437502,
+    "median_width": 0.11235959336529831
+   },
+   "created_at": "2026-12-01T09:57:55+00:00"
+  },
+  {
+   "run_id": "run_799c68a6e5ad",
+   "scenario_id": "mkt_v2check_range5",
+   "family": "market_vol_scale",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "ba160aba7b60",
+   "code_commit": "ca3f3fc90ef1848791e6ee31c7655231335761b3+dirty",
+   "folds": 73,
+   "metrics": {
+    "rows": 90102,
+    "dates": 4572,
+    "independent_dates": 915,
+    "interval_score": 0.10721438968759307,
+    "coverage80": 0.8063528001598189,
+    "median_width": 0.05511940049846667,
+    "vs_baseline": {
+     "diff": 0.0,
+     "t": 0.0,
+     "independent_dates": 915,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 90102,
+    "dates": 4572,
+    "independent_dates": 915,
+    "interval_score": 0.10721438968759307,
+    "coverage80": 0.8063528001598189,
+    "median_width": 0.05511940049846667
+   },
+   "created_at": "2026-12-01T09:57:54+00:00"
+  },
+  {
+   "run_id": "run_4628c0ff150c",
+   "scenario_id": "mkt_v2check_range21",
+   "family": "market_vol_scale",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "ba160aba7b60",
+   "code_commit": "ca3f3fc90ef1848791e6ee31c7655231335761b3+dirty",
+   "folds": 73,
+   "metrics": {
+    "rows": 87067,
+    "dates": 4572,
+    "independent_dates": 218,
+    "interval_score": 0.21504361176002523,
+    "coverage80": 0.7995336924437502,
+    "median_width": 0.11235959336529831,
+    "vs_baseline": {
+     "diff": 0.0,
+     "t": 0.0,
+     "independent_dates": 218,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 87067,
+    "dates": 4572,
+    "independent_dates": 218,
+    "interval_score": 0.21504361176002523,
+    "coverage80": 0.7995336924437502,
+    "median_width": 0.11235959336529831
+   },
+   "created_at": "2026-12-01T09:57:54+00:00"
+  },
+  {
+   "run_id": "run_aade69e846ca",
+   "scenario_id": "combine:fm_scale_range5+mkt_v2check_range5",
+   "family": "combine",
+   "target": "range_5s",
+   "stage": "combine",
+   "dataset_hash": "34193825ad6e",
+   "code_commit": "b281ff808774a9ae1e9a33f4c69122f7d42aaf43",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21857448740697424,
+    "coverage80": 0.7688045398575941,
+    "median_width": 0.11052987256741417
+   },
+   "baseline": {
+    "members": [
+     "run_48b2aba07481",
+     "run_f9194899fec6"
+    ]
+   },
+   "created_at": "2026-12-01T09:55:42+00:00"
+  },
+  {
+   "run_id": "run_8c15c51cabb2",
+   "scenario_id": "combine:fm_scale_range21+mkt_v2check_range21",
+   "family": "combine",
+   "target": "range_21s",
+   "stage": "combine",
+   "dataset_hash": "34193825ad6e",
+   "code_commit": "b281ff808774a9ae1e9a33f4c69122f7d42aaf43",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45640680418096036,
+    "coverage80": 0.7655138700874535,
+    "median_width": 0.2403208518880549
+   },
+   "baseline": {
+    "members": [
+     "run_21ce7ad0fa22",
+     "run_c21f3b15ae67"
+    ]
+   },
+   "created_at": "2026-12-01T09:55:42+00:00"
+  },
+  {
+   "run_id": "run_322fe2beb716",
+   "scenario_id": "fm_blend_range5",
+   "family": "fm_zero_shot",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "34193825ad6e",
+   "code_commit": "b281ff808774a9ae1e9a33f4c69122f7d42aaf43",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21883663870120798,
+    "coverage80": 0.7621125327908346,
+    "median_width": 0.10867351821915298,
+    "vs_baseline": {
+     "diff": 9.010551380747266e-05,
+     "t": -0.5347084699723811,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T09:55:41+00:00"
+  },
+  {
+   "run_id": "run_9e820ed30c4c",
+   "scenario_id": "fm_blend_range21",
+   "family": "fm_zero_shot",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "34193825ad6e",
+   "code_commit": "b281ff808774a9ae1e9a33f4c69122f7d42aaf43",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45462953073284246,
+    "coverage80": 0.7588635338103527,
+    "median_width": 0.2368734320898585,
+    "vs_baseline": {
+     "diff": 0.00020893605932925901,
+     "t": 2.8163149232296742,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T09:55:41+00:00"
+  },
+  {
+   "run_id": "run_f9194899fec6",
+   "scenario_id": "mkt_v2check_range5",
+   "family": "market_vol_scale",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "34193825ad6e",
+   "code_commit": "b281ff808774a9ae1e9a33f4c69122f7d42aaf43",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348,
+    "vs_baseline": {
+     "diff": 0.0,
+     "t": 0.0,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T09:55:40+00:00"
+  },
+  {
+   "run_id": "run_c21f3b15ae67",
+   "scenario_id": "mkt_v2check_range21",
+   "family": "market_vol_scale",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "34193825ad6e",
+   "code_commit": "b281ff808774a9ae1e9a33f4c69122f7d42aaf43",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087,
+    "vs_baseline": {
+     "diff": 0.0,
+     "t": 0.0,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T09:55:40+00:00"
+  },
+  {
+   "run_id": "run_48b2aba07481",
+   "scenario_id": "fm_scale_range5",
+   "family": "fm_zero_shot",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "34193825ad6e",
+   "code_commit": "b281ff808774a9ae1e9a33f4c69122f7d42aaf43",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.221864582417647,
+    "coverage80": 0.770485572032764,
+    "median_width": 0.11090705979653445,
+    "vs_baseline": {
+     "diff": 0.003118049230246508,
+     "t": 2.859122855813188,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T09:55:40+00:00"
+  },
+  {
+   "run_id": "run_21ce7ad0fa22",
+   "scenario_id": "fm_scale_range21",
+   "family": "fm_zero_shot",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "34193825ad6e",
+   "code_commit": "b281ff808774a9ae1e9a33f4c69122f7d42aaf43",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4651580610080486,
+    "coverage80": 0.7688068071939663,
+    "median_width": 0.24319589893707622,
+    "vs_baseline": {
+     "diff": 0.010737466334535468,
+     "t": 11.291841825492307,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T09:55:40+00:00"
+  },
+  {
+   "run_id": "run_34ee371dafae",
+   "scenario_id": "state_menu_range21",
+   "family": "state_v2",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "22934b1e9289968035abd23e03dbf33f14db3e23",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4576230753809153,
+    "coverage80": 0.7453641032252519,
+    "median_width": 0.22844484583582086,
+    "vs_baseline": {
+     "diff": 0.0032024807074021154,
+     "t": 1.2161090695347017,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T09:03:24+00:00"
+  },
+  {
+   "run_id": "run_a343991e4cee",
+   "scenario_id": "state_cluster5_range5",
+   "family": "state_v2",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "22934b1e9289968035abd23e03dbf33f14db3e23",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21858545624735615,
+    "coverage80": 0.7612559558862895,
+    "median_width": 0.10912557769974553,
+    "vs_baseline": {
+     "diff": -0.0001610769400443901,
+     "t": -0.19221387188851854,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T09:03:24+00:00"
+  },
+  {
+   "run_id": "run_43a883c0359d",
+   "scenario_id": "state_cluster5_range21",
+   "family": "state_v2",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "22934b1e9289968035abd23e03dbf33f14db3e23",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45508052193913884,
+    "coverage80": 0.7566610799544468,
+    "median_width": 0.23584300164729893,
+    "vs_baseline": {
+     "diff": 0.0006599272656257105,
+     "t": 0.13468856213253805,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T09:03:24+00:00"
+  },
+  {
+   "run_id": "run_cf3d121b18e2",
+   "scenario_id": "state_menu_range5",
+   "family": "state_v2",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "22934b1e9289968035abd23e03dbf33f14db3e23",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21949973124139155,
+    "coverage80": 0.7512607741313775,
+    "median_width": 0.10585020160683668,
+    "vs_baseline": {
+     "diff": 0.0007531980539910327,
+     "t": 2.073339335898251,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T09:03:23+00:00"
+  },
+  {
+   "run_id": "run_5c9a0ff44baa",
+   "scenario_id": "state_cluster_range5",
+   "family": "state_v2",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "22934b1e9289968035abd23e03dbf33f14db3e23",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21854780660053547,
+    "coverage80": 0.760907971518818,
+    "median_width": 0.10894323988662091,
+    "vs_baseline": {
+     "diff": -0.00019872658686503436,
+     "t": -0.709864825201895,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T09:03:22+00:00"
+  },
+  {
+   "run_id": "run_ad2936975dee",
+   "scenario_id": "state_cluster_range21",
+   "family": "state_v2",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "22934b1e9289968035abd23e03dbf33f14db3e23",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45441464646525437,
+    "coverage80": 0.7560433185070586,
+    "median_width": 0.23494710491336795,
+    "vs_baseline": {
+     "diff": -5.948208258793281e-06,
+     "t": -1.3923116894878933,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T09:03:22+00:00"
+  },
+  {
+   "run_id": "run_b96d1e9c7183",
+   "scenario_id": "mkt_twopart_ridge_range21",
+   "family": "market_vol_scale",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "3ff881a14224b8824812a04f81065e1a94d6939c",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4620258390328463,
+    "coverage80": 0.7386761640774404,
+    "median_width": 0.22967217468915865,
+    "vs_baseline": {
+     "diff": 0.007605244359333181,
+     "t": 1.5618080468395703,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T05:59:05+00:00"
+  },
+  {
+   "run_id": "run_81d00f2ac3e6",
+   "scenario_id": "mkt_twopart_scale_range5",
+   "family": "market_vol_scale",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "3ff881a14224b8824812a04f81065e1a94d6939c",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.22017982056273402,
+    "coverage80": 0.7877134750254297,
+    "median_width": 0.11785932182986358,
+    "vs_baseline": {
+     "diff": 0.0014332873753335378,
+     "t": 0.783110828234109,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T05:59:04+00:00"
+  },
+  {
+   "run_id": "run_8ba4b6761e44",
+   "scenario_id": "mkt_twopart_scale_range21",
+   "family": "market_vol_scale",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "3ff881a14224b8824812a04f81065e1a94d6939c",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4591272345943489,
+    "coverage80": 0.7813231913019189,
+    "median_width": 0.2528099297197214,
+    "vs_baseline": {
+     "diff": 0.004706639920835738,
+     "t": 0.9190526660793108,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T05:59:04+00:00"
+  },
+  {
+   "run_id": "run_103caea22cb8",
+   "scenario_id": "mkt_twopart_ridge_range5",
+   "family": "market_vol_scale",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "3ff881a14224b8824812a04f81065e1a94d6939c",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.22383078553830155,
+    "coverage80": 0.7673483591198672,
+    "median_width": 0.11389241159360051,
+    "vs_baseline": {
+     "diff": 0.0050842523509010435,
+     "t": 1.2376542212506534,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T05:59:04+00:00"
+  },
+  {
+   "run_id": "run_567a3026570e",
+   "scenario_id": "mkt_v2check_range21",
+   "family": "market_vol_scale",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "3ff881a14224b8824812a04f81065e1a94d6939c",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087,
+    "vs_baseline": {
+     "diff": 0.0,
+     "t": 0.0,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T05:59:03+00:00"
+  },
+  {
+   "run_id": "run_a18bcced497b",
+   "scenario_id": "mkt_mstate_ridge_range5",
+   "family": "market_vol_scale",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "3ff881a14224b8824812a04f81065e1a94d6939c",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.22612156455842336,
+    "coverage80": 0.7467316237485947,
+    "median_width": 0.10896384791045029,
+    "vs_baseline": {
+     "diff": 0.007375031371022849,
+     "t": 1.4578511646463133,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T05:59:03+00:00"
+  },
+  {
+   "run_id": "run_31f051390347",
+   "scenario_id": "mkt_mstate_ridge_range21",
+   "family": "market_vol_scale",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "3ff881a14224b8824812a04f81065e1a94d6939c",
+   "folds": 3,
+   "metrics": {
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4679680325232276,
+    "coverage80": 0.7124401039987968,
+    "median_width": 0.21729546157334273,
+    "vs_baseline": {
+     "diff": 0.01354743784971442,
+     "t": 1.872392006934699,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186156,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4544205946735131,
+    "coverage80": 0.7551354777713316,
+    "median_width": 0.2341273512996087
+   },
+   "created_at": "2026-12-01T05:59:03+00:00"
+  },
+  {
+   "run_id": "run_f67cc71294b4",
+   "scenario_id": "mkt_v2check_range5",
+   "family": "market_vol_scale",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "02c70098414e",
+   "code_commit": "3ff881a14224b8824812a04f81065e1a94d6939c",
+   "folds": 3,
+   "metrics": {
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348,
+    "vs_baseline": {
+     "diff": 0.0,
+     "t": 0.0,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186790,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2187465331874005,
+    "coverage80": 0.7601691739386477,
+    "median_width": 0.10875360714794348
+   },
+   "created_at": "2026-12-01T05:59:02+00:00"
+  },
+  {
+   "run_id": "run_7b523b136a28",
+   "scenario_id": "cal_byvol_range5",
+   "family": "calibration",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21897518728902526,
+    "coverage80": 0.7601220752797558,
+    "median_width": 0.10888777452578474,
+    "vs_baseline": {
+     "diff": 0.00018187608075826683,
+     "t": 0.3650620323206426,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.218793311208267,
+    "coverage80": 0.7601488461744391,
+    "median_width": 0.10875643444670155
+   },
+   "created_at": "2026-12-01T04:43:16+00:00"
+  },
+  {
+   "run_id": "run_a58ffea3bc99",
+   "scenario_id": "cal_byvol_range21",
+   "family": "calibration",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4565019379592663,
+    "coverage80": 0.7512034211544247,
+    "median_width": 0.2356679110371588,
+    "vs_baseline": {
+     "diff": 0.0020504810682160546,
+     "t": -0.12057541220585585,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45445145689105043,
+    "coverage80": 0.7551037950745692,
+    "median_width": 0.23419395070680638
+   },
+   "created_at": "2026-12-01T04:43:16+00:00"
+  },
+  {
+   "run_id": "run_39c411073e65",
+   "scenario_id": "cal_aci05_range21",
+   "family": "calibration",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.46228691475894546,
+    "coverage80": 0.7868923797653329,
+    "median_width": 0.2574210012093634,
+    "vs_baseline": {
+     "diff": 0.007835457867895081,
+     "t": 1.6590143920441307,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45445145689105043,
+    "coverage80": 0.7551037950745692,
+    "median_width": 0.23419395070680638
+   },
+   "created_at": "2026-12-01T04:43:15+00:00"
+  },
+  {
+   "run_id": "run_4398cc823f71",
+   "scenario_id": "cal_aci05_range5",
+   "family": "calibration",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21850201844131614,
+    "coverage80": 0.7843015473577127,
+    "median_width": 0.11620518776724736,
+    "vs_baseline": {
+     "diff": -0.00029129276695088964,
+     "t": -0.9068707197465442,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.218793311208267,
+    "coverage80": 0.7601488461744391,
+    "median_width": 0.10875643444670155
+   },
+   "created_at": "2026-12-01T04:43:14+00:00"
+  },
+  {
+   "run_id": "run_7437c2ca8878",
+   "scenario_id": "cal_aci005_range5",
+   "family": "calibration",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21850961356124973,
+    "coverage80": 0.7636183541253949,
+    "median_width": 0.10984267966089127,
+    "vs_baseline": {
+     "diff": -0.0002836976470173236,
+     "t": -1.8831282043656534,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.218793311208267,
+    "coverage80": 0.7601488461744391,
+    "median_width": 0.10875643444670155
+   },
+   "created_at": "2026-12-01T04:43:13+00:00"
+  },
+  {
+   "run_id": "run_06e89dc24067",
+   "scenario_id": "cal_aci005_range21",
+   "family": "calibration",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45410278470950455,
+    "coverage80": 0.7594769415910947,
+    "median_width": 0.23695093478430868,
+    "vs_baseline": {
+     "diff": -0.00034867218154583773,
+     "t": -0.5878710654767892,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45445145689105043,
+    "coverage80": 0.7551037950745692,
+    "median_width": 0.23419395070680638
+   },
+   "created_at": "2026-12-01T04:43:13+00:00"
+  },
+  {
+   "run_id": "run_2611ef15660b",
+   "scenario_id": "cal_running_range5",
+   "family": "calibration",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.21827987221013087,
+    "coverage80": 0.7795684531777052,
+    "median_width": 0.11471228206856907,
+    "vs_baseline": {
+     "diff": -0.0005134389981361371,
+     "t": -1.1514565933525904,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.218793311208267,
+    "coverage80": 0.7601488461744391,
+    "median_width": 0.10875643444670155
+   },
+   "created_at": "2026-12-01T04:43:12+00:00"
+  },
+  {
+   "run_id": "run_7df8fe82d445",
+   "scenario_id": "cal_running_range21",
+   "family": "calibration",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45469017517144905,
+    "coverage80": 0.7757822237503761,
+    "median_width": 0.24725989612358262,
+    "vs_baseline": {
+     "diff": 0.00023871828039861778,
+     "t": -0.2305539390242057,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45445145689105043,
+    "coverage80": 0.7551037950745692,
+    "median_width": 0.23419395070680638
+   },
+   "created_at": "2026-12-01T04:43:12+00:00"
+  },
+  {
+   "run_id": "run_3901aee49505",
+   "scenario_id": "cal_rolling_range5",
+   "family": "calibration",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.2193282267255237,
+    "coverage80": 0.7744980457246882,
+    "median_width": 0.11437221582962623,
+    "vs_baseline": {
+     "diff": 0.0005349155172566778,
+     "t": 0.012476219932989042,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.218793311208267,
+    "coverage80": 0.7601488461744391,
+    "median_width": 0.10875643444670155
+   },
+   "created_at": "2026-12-01T04:43:11+00:00"
+  },
+  {
+   "run_id": "run_b21e5d431dfb",
+   "scenario_id": "cal_rolling_range21",
+   "family": "calibration",
+   "target": "range_21s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.4627111535313184,
+    "coverage80": 0.7597992865431727,
+    "median_width": 0.24498110937701478,
+    "vs_baseline": {
+     "diff": 0.00825969664026801,
+     "t": 1.5051294062802252,
+     "independent_dates": 9,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186136,
+    "dates": 187,
+    "independent_dates": 9,
+    "interval_score": 0.45445145689105043,
+    "coverage80": 0.7551037950745692,
+    "median_width": 0.23419395070680638
+   },
+   "created_at": "2026-12-01T04:43:11+00:00"
+  },
+  {
+   "run_id": "run_3b4b37132fda",
+   "scenario_id": "cal_static_range5",
+   "family": "calibration",
+   "target": "range_5s",
+   "stage": "full",
+   "dataset_hash": "e32419fcf50a",
+   "code_commit": "7f2ac77224899c37c3581f4b6b960b4be353d4f3",
+   "folds": 3,
+   "metrics": {
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.218793311208267,
+    "coverage80": 0.7601488461744391,
+    "median_width": 0.10875643444670155,
+    "vs_baseline": {
+     "diff": 0.0,
+     "t": 0.0,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "price_range_v2",
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "interval_score": 0.218793311208267,
+    "coverage80": 0.7601488461744391,
+    "median_width": 0.10875643444670155
+   },
+   "created_at": "2026-12-01T04:43:10+00:00"
+  },
+  {
+   "run_id": "run_fd4cdf343d72",
+   "scenario_id": "attn_pv_sector_bigmove5",
+   "family": "attention",
+   "target": "bigmove_5s",
+   "stage": "full",
+   "dataset_hash": "cac89bea7774",
+   "code_commit": "9d467ac4474a8d91facaa87fa60002955a3b8e19",
+   "folds": 3,
+   "metrics": {
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "brier": 0.049818889713283285,
+    "vs_baseline": {
+     "diff": 1.390145118873411e-05,
+     "t": 2.847152348499815,
+     "independent_dates": 38,
+     "better": false
+    }
+   },
+   "baseline": {
+    "name": "base_rate",
+    "rows": 186770,
+    "dates": 187,
+    "independent_dates": 38,
+    "brier": 0.04980498826209455
+   },
+   "created_at": "2026-12-01T00:37:30+00:00"
+  },
+  {
+   "run_id": "run_cc373a620736",
+   "scenario_id": "attn_pv_sector_bigmove5",
+   "family": "attention",
+   "target": "bigmove_5s",
+   "stage": "screen",
+   "dataset_hash": "cac89bea7774",
+   "code_commit": "9d467ac4474a8d91facaa87fa60002955a3b8e19",
+   "folds": 1,
+   "metrics": {
+    "rows": 60919,
+    "dates": 61,
+    "independent_dates": 13,
+    "brier": 0.05180682426999569,
+    "vs_baseline": {
+     "diff": -1.1961804164948538e-06,
+     "t": -2.2802966298117133,
+     "independent_dates": 13,
+     "better": true
+    }
+   },
+   "baseline": {
+    "name": "base_rate",
+    "rows": 60919,
+    "dates": 61,
+    "independent_dates": 13,
+    "brier": 0.051808020450412176
+   },
+   "created_at": "2026-12-01T00:37:22+00:00"
+  }
+ ]
+}
