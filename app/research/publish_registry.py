@@ -1,0 +1,77 @@
+"""Research Discovery Publication verification & refresh tool (MR 9).
+
+Verifies that all packaged research artifacts exist, satisfy size & pre-holdout governance bounds,
+and synthesize cleanly into `knowledge_registry` and `knowledge_graph` with zero dangling edges.
+
+    python -m app.research.publish_registry verify
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from app.research import analogs as AN
+from app.research import discovery_engine as DE
+from app.research import fundamentals as FN
+from app.research import knowledge_graph as KG
+from app.research import knowledge_registry as KR
+from app.research import macro_intelligence as MI
+from app.research import multi_horizon as MH
+
+MAX_ARTIFACT_BYTES = 350 * 1024
+
+
+def verify_artifacts(*, store_dir: Path | None = None) -> dict[str, Any]:
+    root = store_dir or KR.LAB_LEDGER_FILE.parent
+    paths = {
+        "lab_ledger": root / KR.LAB_LEDGER_FILE.name,
+        "discovery_findings": root / DE.FINDINGS_FILE.name,
+        "macro_analog_states": root / AN.MACRO_ARCHIVE_FILE.name,
+        "multi_horizon_science": root / MH.SCIENCE_FILE.name,
+        "fundamental_intelligence": root / FN.FUNDAMENTALS_FILE.name,
+        "macro_intelligence": root / MI.MACRO_FILE.name,
+    }
+    report: dict[str, Any] = {}
+    for name, p in paths.items():
+        if not p.exists():
+            raise RuntimeError(f"missing packaged artifact: {p}")
+        size = p.stat().st_size
+        if size > MAX_ARTIFACT_BYTES:
+            raise RuntimeError(f"artifact {p.name} exceeds {MAX_ARTIFACT_BYTES} bytes ({size})")
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        gov = doc.get("governance") or doc.get("holdout_governance") or {}
+        if gov.get("holdout_used") is True:
+            raise RuntimeError(f"artifact {p.name} violated holdout_used=false")
+        report[name] = {"bytes": size, "holdout_ok": True}
+
+    reg = KR.build_knowledge_registry(None)
+    graph = KG.build_knowledge_graph(None)
+    node_ids = {n["id"] for n in graph["nodes"]}
+    dangling = [e for e in graph["edges"] if e["source"] not in node_ids or e["target"] not in node_ids]
+    if dangling:
+        raise RuntimeError(f"knowledge graph has {len(dangling)} dangling edges")
+
+    return {
+        "status": "verified",
+        "artifacts": report,
+        "registry_findings": reg["summary"]["total_findings"],
+        "graph_nodes": graph["summary"]["total_nodes"],
+        "graph_edges": graph["summary"]["total_edges"],
+        "dangling_edges": 0,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("cmd", choices=["verify"])
+    args = ap.parse_args(argv)
+    if args.cmd == "verify":
+        print(json.dumps(verify_artifacts(), indent=2))
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
