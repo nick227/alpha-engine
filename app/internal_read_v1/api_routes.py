@@ -845,6 +845,22 @@ def api_research_fundamentals(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/research/macro")
+def api_research_macro(
+    regime_type: str | None = None,
+    asset: str | None = None,
+    horizon: int | None = None,
+) -> dict[str, Any]:
+    """Point-in-time ALFRED macroeconomic regimes & cross-asset factor sensitivities
+    strictly before holdout (contract alpha-engine-macro-intelligence/v1)."""
+    from app.research.macro_intelligence import load_macro_intelligence
+
+    try:
+        return load_macro_intelligence(regime_type=regime_type, asset=asset, horizon=horizon)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/research/analogs")
 def api_research_analogs(
     request: Request,

@@ -432,6 +432,7 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_research_discoveries", "GET", "/api/research/discoveries", "api_smoke", "minimal_empty", "allowed", "high"),
     EndpointSpec("api_research_horizons", "GET", "/api/research/horizons", "api_smoke", "minimal_empty", "allowed", "high"),
     EndpointSpec("api_research_fundamentals", "GET", "/api/research/fundamentals", "api_smoke", "minimal_empty", "allowed", "high"),
+    EndpointSpec("api_research_macro", "GET", "/api/research/macro", "api_smoke", "minimal_empty", "allowed", "high"),
     EndpointSpec("api_research_analogs", "GET", "/api/research/analogs", "api_smoke", "minimal_empty", "allowed", "high"),
     # POST routes (registered so the inventory covers every method; smoke lanes exercise GET only)
     EndpointSpec("api_pipeline_run", "POST", "/api/pipeline/run", "api_smoke", "minimal_empty", "allowed", "normal"),
