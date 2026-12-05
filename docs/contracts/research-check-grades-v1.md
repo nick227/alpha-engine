@@ -33,11 +33,17 @@ Stateless, read-only quantitative grading service for structured TradeLoom expec
 
 - `checks`: required non-empty array, max `100` items; duplicate `id` values in one batch return `422`.
 - `symbol`: valid ticker (`^[A-Z0-9.\-^]{1,16}$`), uppercased.
-- `metric`: `"close_within_range"`.
+- `metric`: one of:
+  - `"close_within_range"` (`0 < lower < upper`)
+  - `"relative_return_within_range"` (`lower < upper`, optional `benchmarkSymbol`, default `"SPY"`)
+  - `"vix_within_range"` (`0 < lower < upper`, checked against `^VIX`)
+  - `"vix_term_structure_state"` (`expectedState` in `"contango" | "flat" | "inverted"`, optional `predictedProbability` in `(0, 1)`, default `0.75`; graded with proper **Brier score** vs historical pre-anchor base rate)
+  - `"realized_vol_within_range"` (`0 < lower < upper`, annualized 21-session realized vol vs `rv_persistence_80_v1` baseline)
+  - `"fundamental_metric_within_range"` (`lower < upper`, `fundamentalMetric` in `"revenue" | "operating_margin" | "net_margin" | "eps_diluted" | "revenue_yoy_pct"`, optional `deadlineSession` `YYYY-MM-DD`, checked strictly against first subsequent SEC EDGAR filing `filed > anchorSession`)
 - `anchorSession`: `YYYY-MM-DD`.
 - `anchorBasis` (optional, default `"unspecified"`): `"confirmed" | "estimated" | "unspecified"`.
 - `horizonSessions`: integer in `1..63`.
-- `lower`, `upper`: finite floats with `0 < lower < upper`.
+- `lower`, `upper`: required for all interval metrics (omitted for `vix_term_structure_state`).
 - `nominalCoverage` (optional, default `0.80`): finite float in `(0, 1)`.
 
 ## Calendar & Settlement Semantics

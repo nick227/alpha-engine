@@ -23,9 +23,11 @@ from app.forecast.price_range import (
     VOL_WINDOW,
 )
 from app.forecast.range_shadow import SHADOW_METHODS
+from app.internal_read_v1.market_research import TERM_STRUCTURE_CONTANGO_MAX, TERM_STRUCTURE_INVERTED_MIN
 from app.internal_read_v1.research_console.common import table_present
 from app.market_data.bars_store import session_bars
 from app.market_data.simulation_observations import CALENDAR, SESSIONS, read as read_sim_observation
+from app.research import fundamentals as FN
 from app.research.lab_rules import LOCK_FROM
 from app.research_publication.contract import bars_fingerprint, canonical, sha256_hex
 
@@ -38,8 +40,17 @@ MAX_BATCH_SIZE = 100
 MIN_HORIZON = 1
 MAX_HORIZON = 63
 DEFAULT_NOMINAL_COVERAGE = 0.80
-SUPPORTED_METRICS = frozenset({"close_within_range"})
+SUPPORTED_METRICS = frozenset({
+    "close_within_range",
+    "relative_return_within_range",
+    "vix_within_range",
+    "vix_term_structure_state",
+    "realized_vol_within_range",
+    "fundamental_metric_within_range",
+})
 VALID_ANCHOR_BASES = frozenset({"confirmed", "estimated", "unspecified"})
+VALID_TERM_STATES = frozenset({"contango", "flat", "inverted"})
+VALID_FUNDAMENTAL_METRICS = frozenset({"revenue", "operating_margin", "net_margin", "eps_diluted", "revenue_yoy_pct"})
 Z_FOR_80 = 1.2815515655446004  # Phi^-1(0.90) for two-sided 80% normal baseline
 
 _SYMBOL_RE = re.compile(r"^[A-Z0-9.\-^]{1,16}$")
@@ -112,12 +123,57 @@ def validate_request(payload: Any) -> list[dict[str, Any]]:
                 f"checks[{idx}].horizonSessions must be between {MIN_HORIZON} and {MAX_HORIZON}"
             )
 
-        lower_raw, upper_raw = item.get("lower"), item.get("upper")
-        if not _is_real_number(lower_raw) or not _is_real_number(upper_raw):
-            raise CheckGradingInputError(f"checks[{idx}].lower and upper must be finite numbers")
-        lower, upper = float(lower_raw), float(upper_raw)
-        if lower <= 0.0 or lower >= upper:
-            raise CheckGradingInputError(f"checks[{idx}] requires 0 < lower < upper")
+        lower = None
+        upper = None
+        expected_state = None
+        pred_prob = 0.75
+        benchmark_symbol = "SPY"
+        fundamental_metric = None
+        deadline_session = None
+
+        if metric == "vix_term_structure_state":
+            st_raw = item.get("expectedState")
+            if not isinstance(st_raw, str) or st_raw.strip().lower() not in VALID_TERM_STATES:
+                raise CheckGradingInputError(
+                    f"checks[{idx}].expectedState must be one of {sorted(VALID_TERM_STATES)}"
+                )
+            expected_state = st_raw.strip().lower()
+            p_raw = item.get("predictedProbability")
+            if p_raw is not None:
+                if not _is_real_number(p_raw) or not (0.0 < float(p_raw) < 1.0):
+                    raise CheckGradingInputError(
+                        f"checks[{idx}].predictedProbability must be strictly between 0 and 1"
+                    )
+                pred_prob = float(p_raw)
+        else:
+            lower_raw, upper_raw = item.get("lower"), item.get("upper")
+            if not _is_real_number(lower_raw) or not _is_real_number(upper_raw):
+                raise CheckGradingInputError(f"checks[{idx}].lower and upper must be finite numbers")
+            lower, upper = float(lower_raw), float(upper_raw)
+            if metric in ("close_within_range", "vix_within_range", "realized_vol_within_range"):
+                if lower <= 0.0 or lower >= upper:
+                    raise CheckGradingInputError(f"checks[{idx}] requires 0 < lower < upper")
+            elif lower >= upper:
+                raise CheckGradingInputError(f"checks[{idx}] requires lower < upper")
+
+        if metric == "relative_return_within_range" and item.get("benchmarkSymbol") is not None:
+            bm_raw = item.get("benchmarkSymbol")
+            if not isinstance(bm_raw, str) or not _SYMBOL_RE.match(bm_raw.strip().upper()):
+                raise CheckGradingInputError(f"checks[{idx}].benchmarkSymbol is invalid")
+            benchmark_symbol = bm_raw.strip().upper()
+
+        if metric == "fundamental_metric_within_range":
+            fm_raw = item.get("fundamentalMetric")
+            if not isinstance(fm_raw, str) or fm_raw.strip().lower() not in VALID_FUNDAMENTAL_METRICS:
+                raise CheckGradingInputError(
+                    f"checks[{idx}].fundamentalMetric must be one of {sorted(VALID_FUNDAMENTAL_METRICS)}"
+                )
+            fundamental_metric = fm_raw.strip().lower()
+            dl_raw = item.get("deadlineSession")
+            if dl_raw is not None:
+                if not isinstance(dl_raw, str) or not _DATE_RE.match(dl_raw.strip()):
+                    raise CheckGradingInputError(f"checks[{idx}].deadlineSession must be YYYY-MM-DD")
+                deadline_session = dl_raw.strip()
 
         basis_raw = item.get("anchorBasis")
         if basis_raw is None:
@@ -150,6 +206,11 @@ def validate_request(payload: Any) -> list[dict[str, Any]]:
                 "lower": lower,
                 "upper": upper,
                 "nominalCoverage": nominal_coverage,
+                "expectedState": expected_state,
+                "predictedProbability": pred_prob,
+                "benchmarkSymbol": benchmark_symbol,
+                "fundamentalMetric": fundamental_metric,
+                "deadlineSession": deadline_session,
             }
         )
     return normalized
@@ -454,6 +515,378 @@ def _base_grade_envelope(
     }
 
 
+def _load_valid_window_bars(
+    conn: sqlite3.Connection,
+    symbol: str,
+    window_sessions: list[str],
+    latest_market_session: str | None,
+) -> tuple[str | None, str | None, list[list[Any]], float]:
+    """Validate and return (status_if_not_ready, reason, ordered_bars, max_abs_move) for a symbol window."""
+    anchor_used = window_sessions[0]
+    expected_obs = window_sessions[-1]
+    if not session_bars(conn, symbol, columns="close", last=1):
+        return "void", "unknown_symbol", [], 0.0
+    raw_bars = session_bars(
+        conn, symbol, columns="open, high, low, close, volume", since=anchor_used, through=expected_obs
+    )
+    bar_lists = [[d, float(o), float(h), float(l), float(c), float(v)] for d, o, h, l, c, v in raw_bars]
+    by_date = {b[0]: b for b in bar_lists}
+    if latest_market_session is None or expected_obs > latest_market_session:
+        return "pending", "horizon_not_yet_matured", bar_lists, 0.0
+    if expected_obs not in by_date:
+        prev_present = len(window_sessions) < 2 or window_sessions[-2] in by_date
+        if expected_obs == latest_market_session and prev_present:
+            return "pending", "observed_session_bar_pending", bar_lists, 0.0
+        return "void", "missing_observed_session_bar", bar_lists, 0.0
+    if anchor_used not in by_date:
+        return "void", "missing_anchor_session_bar", bar_lists, 0.0
+    if any(d not in by_date for d in window_sessions):
+        return "void", "missing_intermediate_sessions", bar_lists, 0.0
+    ordered = [by_date[d] for d in window_sessions]
+    if any(not _valid_ohlcv(b) for b in ordered):
+        return "void", "invalid_bar_data", ordered, 0.0
+    daily_rets = [b[4] / a[4] - 1.0 for a, b in zip(ordered, ordered[1:])]
+    max_abs = max((abs(r) for r in daily_rets), default=0.0)
+    if any(abs(r) > MAX_DAILY_MOVE for r in daily_rets):
+        return "void", "corporate_action_discontinuity", ordered, max_abs
+    return None, None, ordered, max_abs
+
+
+def _direct_interval_evaluation(
+    *,
+    observed_val: float,
+    lower: float,
+    upper: float,
+    nominal_coverage: float,
+    scale_unit: float = 1.0,
+) -> dict[str, Any]:
+    """Winkler interval evaluation on a non-price scalar metric (returns, VIX, realized vol, fundamentals)."""
+    covered = lower <= observed_val <= upper
+    alpha = 1.0 - nominal_coverage
+    denom = scale_unit if scale_unit > 1e-9 else 1.0
+    width = upper - lower
+    below_miss = max(lower - observed_val, 0.0)
+    above_miss = max(observed_val - upper, 0.0)
+    miss_penalty = (2.0 / alpha) * (below_miss + above_miss) / denom
+    interval_score = (width / denom) + miss_penalty
+    return {
+        "nominalCoverage": round(nominal_coverage, 4),
+        "covered": covered,
+        "widthUsd": round(width, 6),
+        "widthPct": round(width / denom, 6),
+        "observedValue": round(observed_val, 6),
+        "relativePositionInRange": round((observed_val - lower) / width, 6),
+        "missDirection": "none" if covered else ("below" if observed_val < lower else "above"),
+        "missDistancePct": round((below_miss + above_miss) / denom, 6),
+        "intervalScore": round(interval_score, 6),
+        "intervalScoreWidthComponent": round(width / denom, 6),
+        "intervalScoreMissPenalty": round(miss_penalty, 6),
+        "intervalScoreFormula": _WINKLER_FORMULA,
+    }
+
+
+def _term_structure_state(vix: float, vix3m: float) -> tuple[str, float]:
+    ratio = vix / vix3m
+    if ratio < TERM_STRUCTURE_CONTANGO_MAX:
+        return "contango", ratio
+    if ratio > TERM_STRUCTURE_INVERTED_MIN:
+        return "inverted", ratio
+    return "flat", ratio
+
+
+def _grade_extended_metric(
+    conn: sqlite3.Connection,
+    check: dict[str, Any],
+    base: dict[str, Any],
+    window_sessions: list[str],
+    latest_market_session: str | None,
+) -> dict[str, Any]:
+    metric = check["metric"]
+    symbol = check["symbol"]
+    horizon = check["horizonSessions"]
+    anchor_used = window_sessions[0]
+    expected_obs = window_sessions[-1]
+    nom_cov = check["nominalCoverage"]
+
+    if metric == "fundamental_metric_within_range":
+        f_metric = check["fundamentalMetric"]
+        deadline = check.get("deadlineSession")
+        try:
+            loaded = FN.load_fundamentals(ticker=symbol, include_history=True)
+        except ValueError:
+            reason = "unknown_fundamental_ticker"
+            return {
+                **base, "status": "void", "result": None, "observedSession": None, "observedClose": None,
+                "anchorClose": None, "reason": reason,
+                "source_ref": _build_source_ref(check=check, status="void", result=None, reason=reason, anchor_used=anchor_used, observed_session=None, bars_for_hash=[]),
+                "intervalEvaluation": None, "baselineComparison": None,
+                "comparability": {"status": "unknown_ticker", "reason": reason}, "observationProvenance": None,
+            }
+        filings = ((loaded.get("companies") or [{}])[0]).get("history") or []
+        prior = [f for f in filings if str(f.get("filed", "")) <= check["anchorSession"]]
+        subsequent = [
+            f for f in filings
+            if str(f.get("filed", "")) > check["anchorSession"]
+            and (deadline is None or str(f.get("filed", "")) <= deadline)
+        ]
+        if not subsequent:
+            if deadline and latest_market_session and latest_market_session > deadline:
+                reason = "no_filing_before_deadline"
+                st = "void"
+            else:
+                reason = "awaiting_next_sec_filing"
+                st = "pending"
+            return {
+                **base, "status": st, "result": None, "observedSession": None, "observedClose": None,
+                "anchorClose": None, "reason": reason,
+                "source_ref": _build_source_ref(check=check, status=st, result=None, reason=reason, anchor_used=anchor_used, observed_session=None, bars_for_hash=[]),
+                "intervalEvaluation": None, "baselineComparison": None,
+                "comparability": {"status": reason}, "observationProvenance": None,
+            }
+        target_f = subsequent[0]
+        obs_val = (target_f.get("metrics") or {}).get(f_metric)
+        if obs_val is None:
+            obs_val = (target_f.get("derived") or {}).get(f_metric)
+        if obs_val is None:
+            reason = "fundamental_metric_missing_in_filing"
+            return {
+                **base, "status": "void", "result": None, "observedSession": target_f["filed"], "observedClose": None,
+                "anchorClose": None, "reason": reason,
+                "source_ref": _build_source_ref(check=check, status="void", result=None, reason=reason, anchor_used=anchor_used, observed_session=target_f["filed"], bars_for_hash=[]),
+                "intervalEvaluation": None, "baselineComparison": None,
+                "comparability": {"status": reason}, "observationProvenance": None,
+            }
+        obs_f = float(obs_val)
+        prior_val = None
+        if prior:
+            pm = (prior[-1].get("metrics") or {}).get(f_metric)
+            pdv = (prior[-1].get("derived") or {}).get(f_metric)
+            prior_val = float(pm if pm is not None else pdv) if (pm is not None or pdv is not None) else None
+        scale_unit = abs(prior_val) if (prior_val and abs(prior_val) > 1.0 and f_metric in ("revenue", "eps_diluted")) else 1.0
+        evaluation = _direct_interval_evaluation(
+            observed_val=obs_f, lower=check["lower"], upper=check["upper"], nominal_coverage=nom_cov, scale_unit=scale_unit
+        )
+        result = "pass" if evaluation["covered"] else "fail"
+        baseline: dict[str, Any] = {"baselineAvailable": False, "reason": "no_prior_filing_baseline"}
+        if prior_val is not None:
+            b_half = max(abs(prior_val) * 0.15, 0.05 if scale_unit == 1.0 else abs(prior_val) * 0.15)
+            b_ev = _direct_interval_evaluation(
+                observed_val=obs_f, lower=prior_val - b_half, upper=prior_val + b_half, nominal_coverage=0.80, scale_unit=scale_unit
+            )
+            diff = round(evaluation["intervalScore"] - b_ev["intervalScore"], 6)
+            baseline = {
+                "baselineAvailable": True, "baselineType": "prior_filing_persistence", "baselineMethod": "prior_filing_15pct_band",
+                "lower80": round(prior_val - b_half, 6), "upper80": round(prior_val + b_half, 6),
+                "widthPct": b_ev["widthPct"], "covered": b_ev["covered"], "intervalScore": b_ev["intervalScore"],
+                "intervalScoreDiff": diff, "beatsBaselineOnIntervalScore": diff < 0,
+            }
+        return {
+            **base, "status": "graded", "result": result, "observedSession": target_f["filed"],
+            "observedClose": obs_f, "observedValue": obs_f, "anchorClose": prior_val, "reason": None,
+            "fundamentalFiling": {"form": target_f.get("form"), "period_end": target_f.get("period_end"), "filed": target_f.get("filed"), "metric": f_metric},
+            "source_ref": _build_source_ref(check=check, status="graded", result=result, reason=None, anchor_used=anchor_used, observed_session=target_f["filed"], bars_for_hash=[]),
+            "intervalEvaluation": evaluation, "baselineComparison": baseline,
+            "comparability": {"status": "verified", "pointInTimeKey": "sec_filed_date"}, "observationProvenance": None,
+        }
+
+    if not table_present(conn, "price_bars"):
+        reason = "price_bars_unavailable"
+        return {
+            **base, "status": "void", "result": None, "observedSession": None, "observedClose": None,
+            "anchorClose": None, "reason": reason,
+            "source_ref": _build_source_ref(check=check, status="void", result=None, reason=reason, anchor_used=anchor_used, observed_session=None, bars_for_hash=[]),
+            "intervalEvaluation": None, "baselineComparison": None,
+            "comparability": {"status": "unavailable", "reason": reason}, "observationProvenance": None,
+        }
+
+    if metric == "relative_return_within_range":
+        bm = check["benchmarkSymbol"]
+        st1, r1, bars1, m1 = _load_valid_window_bars(conn, symbol, window_sessions, latest_market_session)
+        if st1:
+            return {
+                **base, "status": st1, "result": None, "observedSession": None if st1 == "pending" else expected_obs,
+                "observedClose": None, "anchorClose": bars1[0][4] if bars1 else None, "reason": r1,
+                "source_ref": _build_source_ref(check=check, status=st1, result=None, reason=r1, anchor_used=anchor_used, observed_session=None if st1 == "pending" else expected_obs, bars_for_hash=bars1),
+                "intervalEvaluation": None, "baselineComparison": None, "comparability": {"status": r1}, "observationProvenance": None,
+            }
+        st2, r2, bars2, m2 = _load_valid_window_bars(conn, bm, window_sessions, latest_market_session)
+        if st2:
+            reason = f"benchmark_{r2}"
+            return {
+                **base, "status": st2, "result": None, "observedSession": None if st2 == "pending" else expected_obs,
+                "observedClose": None, "anchorClose": bars1[0][4], "reason": reason,
+                "source_ref": _build_source_ref(check=check, status=st2, result=None, reason=reason, anchor_used=anchor_used, observed_session=None if st2 == "pending" else expected_obs, bars_for_hash=bars1),
+                "intervalEvaluation": None, "baselineComparison": None, "comparability": {"status": reason}, "observationProvenance": None,
+            }
+        rel_obs = (bars1[-1][4] / bars1[0][4] - 1.0) - (bars2[-1][4] / bars2[0][4] - 1.0)
+        evaluation = _direct_interval_evaluation(observed_val=rel_obs, lower=check["lower"], upper=check["upper"], nominal_coverage=nom_cov, scale_unit=1.0)
+        result = "pass" if evaluation["covered"] else "fail"
+
+        # Pre-anchor excess-return vol baseline
+        baseline = {"baselineAvailable": False, "reason": "insufficient_relative_history"}
+        h1 = dict((r[0], float(r[1])) for r in session_bars(conn, symbol, columns="close", through=anchor_used, last=VOL_WINDOW + 2))
+        h2 = dict((r[0], float(r[1])) for r in session_bars(conn, bm, columns="close", through=anchor_used, last=VOL_WINDOW + 2))
+        common_d = sorted(set(h1) & set(h2))
+        rel_d = [
+            (h1[d2] / h1[d1] - 1.0) - (h2[d2] / h2[d1] - 1.0)
+            for d1, d2 in zip(common_d, common_d[1:])
+            if abs(h1[d2] / h1[d1] - 1.0) <= MAX_DAILY_MOVE and abs(h2[d2] / h2[d1] - 1.0) <= MAX_DAILY_MOVE
+        ]
+        if len(rel_d) >= VOL_MIN_OBS:
+            sig = statistics.stdev(rel_d[-VOL_WINDOW:])
+            half = Z_FOR_80 * sig * math.sqrt(horizon)
+            b_ev = _direct_interval_evaluation(observed_val=rel_obs, lower=-half, upper=half, nominal_coverage=0.80, scale_unit=1.0)
+            diff = round(evaluation["intervalScore"] - b_ev["intervalScore"], 6)
+            baseline = {
+                "baselineAvailable": True, "baselineType": "point_in_time_vol_scaled", "baselineMethod": "relative_vol_scaled_80_v1",
+                "lower80": round(-half, 6), "upper80": round(half, 6), "widthPct": b_ev["widthPct"],
+                "covered": b_ev["covered"], "intervalScore": b_ev["intervalScore"],
+                "intervalScoreDiff": diff, "beatsBaselineOnIntervalScore": diff < 0,
+            }
+        return {
+            **base, "benchmarkSymbol": bm, "status": "graded", "result": result, "observedSession": expected_obs,
+            "observedClose": round(rel_obs, 6), "observedValue": round(rel_obs, 6), "anchorClose": bars1[0][4], "reason": None,
+            "source_ref": _build_source_ref(check=check, status="graded", result=result, reason=None, anchor_used=anchor_used, observed_session=expected_obs, bars_for_hash=bars1 + bars2),
+            "intervalEvaluation": evaluation, "baselineComparison": baseline,
+            "comparability": {"status": "verified", "maxAbsDailyMove": round(max(m1, m2), 6)},
+            "observationProvenance": _observation_provenance(conn, symbol=symbol, anchor_used=anchor_used, observed_session=expected_obs),
+        }
+
+    if metric == "vix_within_range":
+        st, rsn, bars, max_m = _load_valid_window_bars(conn, "^VIX", window_sessions, latest_market_session)
+        if st:
+            return {
+                **base, "status": st, "result": None, "observedSession": None if st == "pending" else expected_obs,
+                "observedClose": None, "anchorClose": bars[0][4] if bars else None, "reason": rsn,
+                "source_ref": _build_source_ref(check=check, status=st, result=None, reason=rsn, anchor_used=anchor_used, observed_session=None if st == "pending" else expected_obs, bars_for_hash=bars),
+                "intervalEvaluation": None, "baselineComparison": None, "comparability": {"status": rsn}, "observationProvenance": None,
+            }
+        a_close, o_close = bars[0][4], bars[-1][4]
+        evaluation = _compute_interval_evaluation(anchor_close=a_close, observed_close=o_close, lower=check["lower"], upper=check["upper"], nominal_coverage=nom_cov)
+        result = "pass" if evaluation["covered"] else "fail"
+        baseline = _baseline_comparison(conn, symbol="^VIX", anchor_used=anchor_used, horizon=horizon, anchor_close=a_close, observed_close=o_close, agent_width_pct=evaluation["widthPct"], agent_interval_score=evaluation["intervalScore"], nominal_coverage=nom_cov)
+        return {
+            **base, "status": "graded", "result": result, "observedSession": expected_obs, "observedClose": o_close,
+            "observedValue": o_close, "anchorClose": a_close, "reason": None,
+            "source_ref": _build_source_ref(check=check, status="graded", result=result, reason=None, anchor_used=anchor_used, observed_session=expected_obs, bars_for_hash=bars),
+            "intervalEvaluation": evaluation, "baselineComparison": baseline,
+            "comparability": {"status": "verified", "maxAbsDailyMove": round(max_m, 6)},
+            "observationProvenance": _observation_provenance(conn, symbol="^VIX", anchor_used=anchor_used, observed_session=expected_obs),
+        }
+
+    if metric == "vix_term_structure_state":
+        st1, r1, b_vix, _ = _load_valid_window_bars(conn, "^VIX", window_sessions, latest_market_session)
+        if st1:
+            return {
+                **base, "status": st1, "result": None, "observedSession": None if st1 == "pending" else expected_obs,
+                "observedClose": None, "anchorClose": None, "reason": r1,
+                "source_ref": _build_source_ref(check=check, status=st1, result=None, reason=r1, anchor_used=anchor_used, observed_session=None if st1 == "pending" else expected_obs, bars_for_hash=b_vix),
+                "intervalEvaluation": None, "probabilisticEvaluation": None, "baselineComparison": None,
+                "comparability": {"status": r1}, "observationProvenance": None,
+            }
+        st2, r2, b_vxv, _ = _load_valid_window_bars(conn, "^VIX3M", window_sessions, latest_market_session)
+        if st2:
+            reason = f"vix3m_{r2}"
+            return {
+                **base, "status": st2, "result": None, "observedSession": None if st2 == "pending" else expected_obs,
+                "observedClose": None, "anchorClose": None, "reason": reason,
+                "source_ref": _build_source_ref(check=check, status=st2, result=None, reason=reason, anchor_used=anchor_used, observed_session=None if st2 == "pending" else expected_obs, bars_for_hash=b_vix),
+                "intervalEvaluation": None, "probabilisticEvaluation": None, "baselineComparison": None,
+                "comparability": {"status": reason}, "observationProvenance": None,
+            }
+        obs_state, obs_ratio = _term_structure_state(b_vix[-1][4], b_vxv[-1][4])
+        exp_state = check["expectedState"]
+        p_pred = float(check["predictedProbability"])
+        y = 1.0 if obs_state == exp_state else 0.0
+        brier = (p_pred - y) ** 2
+        result = "pass" if obs_state == exp_state else "fail"
+
+        # Historical base-rate probability strictly <= anchor_used
+        hv = dict((r[0], float(r[1])) for r in session_bars(conn, "^VIX", columns="close", through=anchor_used, last=252))
+        h3 = dict((r[0], float(r[1])) for r in session_bars(conn, "^VIX3M", columns="close", through=anchor_used, last=252))
+        cd = [d for d in sorted(set(hv) & set(h3)) if h3[d] > 0]
+        base_p = (
+            sum(1 for d in cd if _term_structure_state(hv[d], h3[d])[0] == exp_state) / len(cd)
+            if len(cd) >= 60 else 1.0 / 3.0
+        )
+        b_brier = (base_p - y) ** 2
+        brier_diff = round(brier - b_brier, 6)
+        return {
+            **base, "expectedState": exp_state, "observedState": obs_state, "observedRatio": round(obs_ratio, 4),
+            "status": "graded", "result": result, "observedSession": expected_obs, "observedClose": round(obs_ratio, 4),
+            "anchorClose": round(b_vix[0][4] / b_vxv[0][4], 4), "reason": None,
+            "source_ref": _build_source_ref(check=check, status="graded", result=result, reason=None, anchor_used=anchor_used, observed_session=expected_obs, bars_for_hash=b_vix + b_vxv),
+            "intervalEvaluation": None,
+            "probabilisticEvaluation": {"expectedState": exp_state, "observedState": obs_state, "predictedProbability": round(p_pred, 4), "outcome": int(y), "brierScore": round(brier, 6)},
+            "baselineComparison": {
+                "baselineAvailable": True, "baselineType": "historical_state_base_rate",
+                "baselineMethod": "vix_term_base_rate_v1", "baselineProbability": round(base_p, 4),
+                "baselineBrierScore": round(b_brier, 6), "brierScoreDiff": brier_diff,
+                "beatsBaselineOnBrier": brier_diff < 0,
+            },
+            "comparability": {"status": "verified", "sessionsChecked": len(b_vix)},
+            "observationProvenance": _observation_provenance(conn, symbol="^VIX", anchor_used=anchor_used, observed_session=expected_obs),
+        }
+
+    # realized_vol_within_range
+    st, rsn, bars, max_m = _load_valid_window_bars(conn, symbol, window_sessions, latest_market_session)
+    if st:
+        return {
+            **base, "status": st, "result": None, "observedSession": None if st == "pending" else expected_obs,
+            "observedClose": None, "anchorClose": bars[0][4] if bars else None, "reason": rsn,
+            "source_ref": _build_source_ref(check=check, status=st, result=None, reason=rsn, anchor_used=anchor_used, observed_session=None if st == "pending" else expected_obs, bars_for_hash=bars),
+            "intervalEvaluation": None, "baselineComparison": None, "comparability": {"status": rsn}, "observationProvenance": None,
+        }
+    trail_obs = session_bars(conn, symbol, columns="close", through=expected_obs, last=22)
+    if len(trail_obs) < 22:
+        reason = "insufficient_bars_for_realized_vol"
+        return {
+            **base, "status": "void", "result": None, "observedSession": expected_obs, "observedClose": None,
+            "anchorClose": bars[0][4], "reason": reason,
+            "source_ref": _build_source_ref(check=check, status="void", result=None, reason=reason, anchor_used=anchor_used, observed_session=expected_obs, bars_for_hash=bars),
+            "intervalEvaluation": None, "baselineComparison": None, "comparability": {"status": reason}, "observationProvenance": None,
+        }
+    rets21 = [float(b[1]) / float(a[1]) - 1.0 for a, b in zip(trail_obs, trail_obs[1:]) if abs(float(b[1]) / float(a[1]) - 1.0) <= MAX_DAILY_MOVE]
+    if len(rets21) < 15:
+        reason = "corporate_action_discontinuity"
+        return {
+            **base, "status": "void", "result": None, "observedSession": expected_obs, "observedClose": None,
+            "anchorClose": bars[0][4], "reason": reason,
+            "source_ref": _build_source_ref(check=check, status="void", result=None, reason=reason, anchor_used=anchor_used, observed_session=expected_obs, bars_for_hash=bars),
+            "intervalEvaluation": None, "baselineComparison": None, "comparability": {"status": reason}, "observationProvenance": None,
+        }
+    obs_rv21 = statistics.stdev(rets21) * math.sqrt(252.0)
+
+    trail_anc = session_bars(conn, symbol, columns="close", through=anchor_used, last=22)
+    anc_rets = [float(b[1]) / float(a[1]) - 1.0 for a, b in zip(trail_anc, trail_anc[1:]) if abs(float(b[1]) / float(a[1]) - 1.0) <= MAX_DAILY_MOVE]
+    anc_rv21 = (statistics.stdev(anc_rets) * math.sqrt(252.0)) if len(anc_rets) >= 15 else 1.0
+
+    evaluation = _direct_interval_evaluation(
+        observed_val=obs_rv21, lower=check["lower"], upper=check["upper"], nominal_coverage=nom_cov, scale_unit=anc_rv21
+    )
+    result = "pass" if evaluation["covered"] else "fail"
+    baseline = {"baselineAvailable": False, "reason": "insufficient_anchor_rv_history"}
+    if len(anc_rets) >= 15 and anc_rv21 > 1e-6:
+        b_ev = _direct_interval_evaluation(
+            observed_val=obs_rv21, lower=anc_rv21 * 0.70, upper=anc_rv21 * 1.30, nominal_coverage=0.80, scale_unit=anc_rv21
+        )
+        diff = round(evaluation["intervalScore"] - b_ev["intervalScore"], 6)
+        baseline = {
+            "baselineAvailable": True, "baselineType": "point_in_time_rv_persistence", "baselineMethod": "rv_persistence_80_v1",
+            "lower80": round(anc_rv21 * 0.70, 6), "upper80": round(anc_rv21 * 1.30, 6),
+            "widthPct": b_ev["widthPct"], "covered": b_ev["covered"], "intervalScore": b_ev["intervalScore"],
+            "intervalScoreDiff": diff, "beatsBaselineOnIntervalScore": diff < 0,
+        }
+    return {
+        **base, "status": "graded", "result": result, "observedSession": expected_obs, "observedClose": round(obs_rv21, 6),
+        "observedValue": round(obs_rv21, 6), "anchorClose": round(anc_rv21, 6) if len(anc_rets) >= 15 else None, "reason": None,
+        "source_ref": _build_source_ref(check=check, status="graded", result=result, reason=None, anchor_used=anchor_used, observed_session=expected_obs, bars_for_hash=bars),
+        "intervalEvaluation": evaluation, "baselineComparison": baseline,
+        "comparability": {"status": "verified", "maxAbsDailyMove": round(max_m, 6)},
+        "observationProvenance": _observation_provenance(conn, symbol=symbol, anchor_used=anchor_used, observed_session=expected_obs),
+    }
+
+
 def _grade_single_check(
     conn: sqlite3.Connection,
     check: dict[str, Any],
@@ -500,6 +933,9 @@ def _grade_single_check(
         adjustment_rule=cal["adjustmentRule"],
         expected_obs=expected_obs,
     )
+
+    if check["metric"] != "close_within_range":
+        return _grade_extended_metric(conn, check, base, window_sessions, latest_market_session)
 
     if not table_present(conn, "price_bars"):
         reason = "price_bars_unavailable"
@@ -802,6 +1238,10 @@ def _summarize_subset(items: list[dict[str, Any]]) -> dict[str, Any]:
         "meanWidthPct": None,
         "medianWidthPct": None,
         "meanIntervalScore": None,
+        "brierCount": 0,
+        "meanBrierScore": None,
+        "baselineMeanBrierScore": None,
+        "meanBrierScoreDiff": None,
         "baselineMatchedCount": 0,
         "baselineCoverage": None,
         "baselineMeanWidthPct": None,
@@ -811,14 +1251,36 @@ def _summarize_subset(items: list[dict[str, Any]]) -> dict[str, Any]:
     if not graded:
         return summary
 
-    widths = [float(g["intervalEvaluation"]["widthPct"]) for g in graded]
-    scores = [float(g["intervalEvaluation"]["intervalScore"]) for g in graded]
-    summary["meanWidthPct"] = round(sum(widths) / len(widths), 6)
-    summary["medianWidthPct"] = round(float(statistics.median(widths)), 6)
-    summary["meanIntervalScore"] = round(sum(scores) / len(scores), 6)
+    interval_graded = [g for g in graded if isinstance(g.get("intervalEvaluation"), dict)]
+    if interval_graded:
+        widths = [float(g["intervalEvaluation"]["widthPct"]) for g in interval_graded]
+        scores = [float(g["intervalEvaluation"]["intervalScore"]) for g in interval_graded]
+        summary["meanWidthPct"] = round(sum(widths) / len(widths), 6)
+        summary["medianWidthPct"] = round(float(statistics.median(widths)), 6)
+        summary["meanIntervalScore"] = round(sum(scores) / len(scores), 6)
+
+    prob_graded = [g for g in graded if isinstance(g.get("probabilisticEvaluation"), dict)]
+    if prob_graded:
+        summary["brierCount"] = len(prob_graded)
+        briers = [float(g["probabilisticEvaluation"]["brierScore"]) for g in prob_graded]
+        summary["meanBrierScore"] = round(sum(briers) / len(briers), 6)
+        b_briers = [
+            float(g["baselineComparison"]["baselineBrierScore"])
+            for g in prob_graded
+            if isinstance(g.get("baselineComparison"), dict) and g["baselineComparison"].get("baselineBrierScore") is not None
+        ]
+        b_diffs = [
+            float(g["baselineComparison"]["brierScoreDiff"])
+            for g in prob_graded
+            if isinstance(g.get("baselineComparison"), dict) and g["baselineComparison"].get("brierScoreDiff") is not None
+        ]
+        if b_briers:
+            summary["baselineMeanBrierScore"] = round(sum(b_briers) / len(b_briers), 6)
+        if b_diffs:
+            summary["meanBrierScoreDiff"] = round(sum(b_diffs) / len(b_diffs), 6)
 
     with_base = [
-        g for g in graded
+        g for g in interval_graded
         if isinstance(g.get("baselineComparison"), dict) and g["baselineComparison"].get("baselineAvailable")
     ]
     if with_base:
@@ -857,6 +1319,7 @@ def grade_checks(conn: sqlite3.Connection, payload: Any) -> dict[str, Any]:
     return {
         "contract": CONTRACT,
         "calendarVersion": CALENDAR_VERSION,
+        "supportedMetrics": sorted(SUPPORTED_METRICS),
         "latestMarketSession": latest_market_session,
         "grades": grades,
         "aggregate": _summarize_grades(grades),
