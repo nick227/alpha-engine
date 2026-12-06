@@ -28,6 +28,7 @@ from app.internal_read_v1.research_console.common import table_present
 from app.market_data.bars_store import session_bars
 from app.market_data.simulation_observations import CALENDAR, SESSIONS, read as read_sim_observation
 from app.research import fundamentals as FN
+from app.research import macro_intelligence as MI
 from app.research.lab_rules import LOCK_FROM
 from app.research_publication.contract import bars_fingerprint, canonical, sha256_hex
 
@@ -38,7 +39,7 @@ SESSION_INDEX: dict[str, int] = {d: i for i, d in enumerate(SESSION_DATES)}
 
 MAX_BATCH_SIZE = 100
 MIN_HORIZON = 1
-MAX_HORIZON = 63
+MAX_HORIZON = 252
 DEFAULT_NOMINAL_COVERAGE = 0.80
 SUPPORTED_METRICS = frozenset({
     "close_within_range",
@@ -47,10 +48,16 @@ SUPPORTED_METRICS = frozenset({
     "vix_term_structure_state",
     "realized_vol_within_range",
     "fundamental_metric_within_range",
+    "macro_indicator_within_range",
 })
 VALID_ANCHOR_BASES = frozenset({"confirmed", "estimated", "unspecified"})
 VALID_TERM_STATES = frozenset({"contango", "flat", "inverted"})
-VALID_FUNDAMENTAL_METRICS = frozenset({"revenue", "operating_margin", "net_margin", "eps_diluted", "revenue_yoy_pct"})
+VALID_FUNDAMENTAL_METRICS = frozenset({
+    "revenue", "gross_margin", "operating_margin", "net_margin", "cfo_margin",
+    "cfo_to_net_income", "debt_to_equity", "cash_to_debt",
+    "net_income", "eps_diluted", "revenue_yoy_pct", "net_income_yoy_pct", "operating_margin_yoy_bps",
+})
+VALID_MACRO_SERIES = frozenset(MI.GRADING_ALFRED_SERIES)
 Z_FOR_80 = 1.2815515655446004  # Phi^-1(0.90) for two-sided 80% normal baseline
 
 _SYMBOL_RE = re.compile(r"^[A-Z0-9.\-^]{1,16}$")
@@ -129,6 +136,7 @@ def validate_request(payload: Any) -> list[dict[str, Any]]:
         pred_prob = 0.75
         benchmark_symbol = "SPY"
         fundamental_metric = None
+        macro_series = None
         deadline_session = None
 
         if metric == "vix_term_structure_state":
@@ -175,6 +183,19 @@ def validate_request(payload: Any) -> list[dict[str, Any]]:
                     raise CheckGradingInputError(f"checks[{idx}].deadlineSession must be YYYY-MM-DD")
                 deadline_session = dl_raw.strip()
 
+        if metric == "macro_indicator_within_range":
+            ms_raw = item.get("macroSeries") or symbol
+            if not isinstance(ms_raw, str) or ms_raw.strip().upper() not in VALID_MACRO_SERIES:
+                raise CheckGradingInputError(
+                    f"checks[{idx}].macroSeries must be one of {sorted(VALID_MACRO_SERIES)}"
+                )
+            macro_series = ms_raw.strip().upper()
+            dl_raw = item.get("deadlineSession")
+            if dl_raw is not None:
+                if not isinstance(dl_raw, str) or not _DATE_RE.match(dl_raw.strip()):
+                    raise CheckGradingInputError(f"checks[{idx}].deadlineSession must be YYYY-MM-DD")
+                deadline_session = dl_raw.strip()
+
         basis_raw = item.get("anchorBasis")
         if basis_raw is None:
             anchor_basis = "unspecified"
@@ -210,6 +231,7 @@ def validate_request(payload: Any) -> list[dict[str, Any]]:
                 "predictedProbability": pred_prob,
                 "benchmarkSymbol": benchmark_symbol,
                 "fundamentalMetric": fundamental_metric,
+                "macroSeries": macro_series,
                 "deadlineSession": deadline_session,
             }
         )
@@ -662,7 +684,7 @@ def _grade_extended_metric(
             pm = (prior[-1].get("metrics") or {}).get(f_metric)
             pdv = (prior[-1].get("derived") or {}).get(f_metric)
             prior_val = float(pm if pm is not None else pdv) if (pm is not None or pdv is not None) else None
-        scale_unit = abs(prior_val) if (prior_val and abs(prior_val) > 1.0 and f_metric in ("revenue", "eps_diluted")) else 1.0
+        scale_unit = abs(prior_val) if (prior_val and abs(prior_val) > 1.0 and f_metric in ("revenue", "net_income", "eps_diluted")) else 1.0
         evaluation = _direct_interval_evaluation(
             observed_val=obs_f, lower=check["lower"], upper=check["upper"], nominal_coverage=nom_cov, scale_unit=scale_unit
         )
@@ -687,6 +709,60 @@ def _grade_extended_metric(
             "source_ref": _build_source_ref(check=check, status="graded", result=result, reason=None, anchor_used=anchor_used, observed_session=target_f["filed"], bars_for_hash=[]),
             "intervalEvaluation": evaluation, "baselineComparison": baseline,
             "comparability": {"status": "verified", "pointInTimeKey": "sec_filed_date"}, "observationProvenance": None,
+        }
+
+    if metric == "macro_indicator_within_range":
+        m_series = check["macroSeries"]
+        dl = check.get("deadlineSession") or expected_obs
+        obs_rows = MI.load_macro_grading_series(m_series)
+        prior_obs = [r for r in obs_rows if str(r.get("available_at", "")) <= check["anchorSession"]]
+        subsequent = [
+            r for r in obs_rows
+            if str(r.get("available_at", "")) > check["anchorSession"]
+            and str(r.get("available_at", "")) <= dl
+        ]
+        if not subsequent:
+            if dl and latest_market_session and latest_market_session > dl:
+                reason = "no_macro_release_before_deadline"
+                st = "void"
+            else:
+                reason = "awaiting_next_alfred_release"
+                st = "pending"
+            return {
+                **base, "macroSeries": m_series, "status": st, "result": None, "observedSession": None, "observedClose": None,
+                "anchorClose": prior_obs[-1]["value"] if prior_obs else None, "reason": reason,
+                "source_ref": _build_source_ref(check=check, status=st, result=None, reason=reason, anchor_used=anchor_used, observed_session=None, bars_for_hash=[]),
+                "intervalEvaluation": None, "baselineComparison": None,
+                "comparability": {"status": reason, "pointInTimeKey": "alfred_available_at"}, "observationProvenance": None,
+            }
+        target_obs = subsequent[-1]
+        obs_f = float(target_obs["value"])
+        prior_val = float(prior_obs[-1]["value"]) if prior_obs else None
+        scale_unit = abs(prior_val) if (prior_val and abs(prior_val) >= 50.0) else 1.0
+        evaluation = _direct_interval_evaluation(
+            observed_val=obs_f, lower=check["lower"], upper=check["upper"], nominal_coverage=nom_cov, scale_unit=scale_unit
+        )
+        result = "pass" if evaluation["covered"] else "fail"
+        baseline: dict[str, Any] = {"baselineAvailable": False, "reason": "no_prior_alfred_observation"}
+        if prior_val is not None:
+            b_half = max(abs(prior_val) * 0.15, 0.25 if scale_unit == 1.0 else abs(prior_val) * 0.15)
+            b_ev = _direct_interval_evaluation(
+                observed_val=obs_f, lower=prior_val - b_half, upper=prior_val + b_half, nominal_coverage=0.80, scale_unit=scale_unit
+            )
+            diff = round(evaluation["intervalScore"] - b_ev["intervalScore"], 6)
+            baseline = {
+                "baselineAvailable": True, "baselineType": "prior_alfred_persistence", "baselineMethod": "prior_release_band",
+                "lower80": round(prior_val - b_half, 6), "upper80": round(prior_val + b_half, 6),
+                "widthPct": b_ev["widthPct"], "covered": b_ev["covered"], "intervalScore": b_ev["intervalScore"],
+                "intervalScoreDiff": diff, "beatsBaselineOnIntervalScore": diff < 0,
+            }
+        return {
+            **base, "macroSeries": m_series, "status": "graded", "result": result, "observedSession": target_obs["available_at"],
+            "observedClose": obs_f, "observedValue": obs_f, "anchorClose": prior_val, "reason": None,
+            "macroRelease": {"series": m_series, "applies_at": target_obs["applies_at"], "available_at": target_obs["available_at"]},
+            "source_ref": _build_source_ref(check=check, status="graded", result=result, reason=None, anchor_used=anchor_used, observed_session=target_obs["available_at"], bars_for_hash=[]),
+            "intervalEvaluation": evaluation, "baselineComparison": baseline,
+            "comparability": {"status": "verified", "pointInTimeKey": "alfred_available_at"}, "observationProvenance": None,
         }
 
     if not table_present(conn, "price_bars"):

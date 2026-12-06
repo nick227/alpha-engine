@@ -659,8 +659,15 @@ def build_research_evaluation(conn: sqlite3.Connection | None) -> dict[str, Any]
             "metric": "fundamental_metric_within_range",
             "category": "SEC EDGAR GAAP fundamental metric",
             "baseline": "Latest prior discrete filing before anchor session",
-            "scoring": "Evaluates revenue, margins, EPS, or YoY revenue growth from filings filed inside [anchor, end]",
+            "scoring": "Evaluates revenue, margins, cash-flow quality, leverage, EPS, or YoY growth from filings filed inside [anchor, end]",
             "void_rule": "No discrete SEC filing filed inside the window -> void",
+        },
+        {
+            "metric": "macro_indicator_within_range",
+            "category": "ALFRED point-in-time macroeconomic release",
+            "baseline": "Latest prior first-known ALFRED release before anchor session",
+            "scoring": "Evaluates 13 FRED/ALFRED series indexed strictly by first-known available_at inside (anchor, deadline]",
+            "void_rule": "No ALFRED release with available_at inside the window -> void/pending",
         },
     ]
 
@@ -690,9 +697,11 @@ def build_research_evaluation(conn: sqlite3.Connection | None) -> dict[str, Any]
             "endpoint": "POST /api/research/grade-checks",
             "contract": CG.CONTRACT,
             "calendar_version": CG.CALENDAR_VERSION,
+            "max_horizon_sessions": CG.MAX_HORIZON,
             "supported_metrics": sorted(CG.SUPPORTED_METRICS),
             "valid_term_states": sorted(CG.VALID_TERM_STATES),
             "valid_fundamental_metrics": sorted(CG.VALID_FUNDAMENTAL_METRICS),
+            "valid_macro_series": sorted(CG.VALID_MACRO_SERIES),
         },
         "governance": {
             "holdout_used": False,

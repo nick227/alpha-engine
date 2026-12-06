@@ -873,6 +873,30 @@ def api_research_synthesis_detail(synthesis_id: str) -> dict[str, Any]:
     return out
 
 
+@router.get("/research/stocks")
+def api_research_stocks(request: Request) -> dict[str, Any]:
+    """Directory of covered companies combining SEC fundamentals, sector peers, and live price ranges
+    (contract alpha-engine-stock-directory/v1)."""
+    from app.research.stock_dossier import list_stock_directory
+
+    return list_stock_directory(_svc(request).store.conn)
+
+
+@router.get("/research/stocks/{ticker}/dossier")
+def api_research_stock_dossier(request: Request, ticker: str, as_of: str | None = None) -> dict[str, Any]:
+    """Comprehensive single-stock evidence dossier combining SEC financials, sector percentiles,
+    price uncertainty, historical analogs, and connected research (alpha-engine-stock-dossier/v1)."""
+    from app.research.stock_dossier import build_stock_dossier
+
+    try:
+        out = build_stock_dossier(_svc(request).store.conn, ticker, as_of=as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if out is None:
+        raise HTTPException(status_code=404, detail="stock dossier not found")
+    return out
+
+
 @router.get("/research/fundamentals")
 def api_research_fundamentals(
     ticker: str | None = None,

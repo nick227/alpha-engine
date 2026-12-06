@@ -531,7 +531,7 @@ def test_http_route_auth_validation_and_statelessness(monkeypatch: pytest.Monkey
             {"checks": []},
             {"checks": [{"id": "a", "symbol": "AAPL", "metric": "bad_metric", "anchorSession": sessions[0], "horizonSessions": 5, "lower": 1, "upper": 2}]},
             {"checks": [{"id": "a", "symbol": "AAPL", "metric": "close_within_range", "anchorSession": sessions[0], "horizonSessions": 0, "lower": 1, "upper": 2}]},
-            {"checks": [{"id": "a", "symbol": "AAPL", "metric": "close_within_range", "anchorSession": sessions[0], "horizonSessions": 64, "lower": 1, "upper": 2}]},
+            {"checks": [{"id": "a", "symbol": "AAPL", "metric": "close_within_range", "anchorSession": sessions[0], "horizonSessions": 253, "lower": 1, "upper": 2}]},
             {"checks": [{"id": "a", "symbol": "AAPL", "metric": "close_within_range", "anchorSession": sessions[0], "horizonSessions": 5, "lower": 10, "upper": 5}]},
             {"checks": [{"id": "a", "symbol": "AAPL", "metric": "close_within_range", "anchorSession": sessions[0], "horizonSessions": 5, "lower": -1, "upper": 5}]},
             {"checks": [{"id": "a", "symbol": "AAPL", "metric": "close_within_range", "anchorSession": sessions[0], "horizonSessions": 5, "lower": 1, "upper": 5, "anchorBasis": "guessed"}]},
@@ -627,7 +627,7 @@ def test_extended_metrics_relative_vix_term_realized_vol_and_fundamentals(monkey
         },
     )
 
-    assert len(res["supportedMetrics"]) == 6
+    assert len(res["supportedMetrics"]) == 7
     by_id = {g["id"]: g for g in res["grades"]}
     assert by_id["rel_ret"]["result"] == "pass"
     assert by_id["rel_ret"]["baselineComparison"]["baselineMethod"] == "relative_vol_scaled_80_v1"
@@ -650,4 +650,77 @@ def test_extended_metrics_relative_vix_term_realized_vol_and_fundamentals(monkey
     assert res["aggregate"]["brierCount"] == 1
     assert res["aggregate"]["meanBrierScore"] == pytest.approx(0.04)
     assert res["aggregate"]["meanIntervalScore"] is not None
+
+
+def test_long_horizon_252_and_macro_indicator_grading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    from app.research import macro_intelligence as MI
+
+    conn = _create_db()
+    sessions = _nyse_slice("2025-01-02", 265)
+    closes = [100.0 + 0.1 * i for i in range(len(sessions))]
+    _insert_bars(conn, "SPY", sessions, closes)
+
+    macro_snap = tmp_path / "macro_grading.json"
+    macro_snap.write_text(json.dumps({
+        "contract": "alpha-engine-macro-grading-series/v1",
+        "series": {
+            "DGS10": [
+                ["2025-01-02", "2024-12-31", 4.45],
+                ["2025-02-05", "2025-02-03", 4.62],
+            ],
+            "UNRATE": [
+                ["2025-01-10", "2024-12-01", 4.1],
+            ],
+        },
+    }), encoding="utf-8")
+    monkeypatch.setattr(MI, "MACRO_GRADING_FILE", macro_snap)
+    MI._cached_macro_grading.cache_clear()
+
+    res = CG.grade_checks(
+        conn,
+        {
+            "checks": [
+                {
+                    "id": "spy_annual",
+                    "symbol": "SPY",
+                    "metric": "close_within_range",
+                    "anchorSession": sessions[0],
+                    "horizonSessions": 252,
+                    "lower": 115.0,
+                    "upper": 135.0,
+                },
+                {
+                    "id": "macro_dgs10",
+                    "symbol": "DGS10",
+                    "metric": "macro_indicator_within_range",
+                    "macroSeries": "DGS10",
+                    "anchorSession": "2025-01-03",
+                    "horizonSessions": 25,
+                    "lower": 4.2,
+                    "upper": 4.9,
+                },
+                {
+                    "id": "macro_unrate_void",
+                    "symbol": "UNRATE",
+                    "metric": "macro_indicator_within_range",
+                    "macroSeries": "UNRATE",
+                    "anchorSession": "2025-02-03",
+                    "horizonSessions": 10,
+                    "lower": 3.8,
+                    "upper": 4.4,
+                },
+            ]
+        },
+    )
+    by_id = {g["id"]: g for g in res["grades"]}
+    assert by_id["spy_annual"]["status"] == "graded"
+    assert by_id["spy_annual"]["result"] == "pass"
+    assert by_id["macro_dgs10"]["status"] == "graded"
+    assert by_id["macro_dgs10"]["result"] == "pass"
+    assert by_id["macro_dgs10"]["observedValue"] == pytest.approx(4.62)
+    assert by_id["macro_dgs10"]["comparability"]["pointInTimeKey"] == "alfred_available_at"
+    assert by_id["macro_unrate_void"]["status"] == "void"
+    assert by_id["macro_unrate_void"]["reason"] == "no_macro_release_before_deadline"
+
 

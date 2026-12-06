@@ -149,6 +149,12 @@ def run_incremental_refresh(
                 "experiments": len(snap.get("experiments") or []),
             })
 
+        if obs_db.exists():
+            from app.research import macro_intelligence as MI
+
+            mg = MI.build_macro_grading_series(obs_db=obs_db, out_path=store_dir / MI.MACRO_GRADING_FILE.name)
+            steps.append({"step": "macro_grading_series", "status": "rebuilt", "series_count": len(mg.get("series") or {})})
+
         from app.research import contradictions as CT
         from app.research import investigations as INV
         from app.research import syntheses as SYN

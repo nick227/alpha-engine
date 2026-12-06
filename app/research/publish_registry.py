@@ -37,6 +37,7 @@ def verify_artifacts(*, store_dir: Path | None = None) -> dict[str, Any]:
         "fundamental_intelligence": root / FN.FUNDAMENTALS_FILE.name,
         "industry_research": root / IR.INDUSTRIES_FILE.name,
         "macro_intelligence": root / MI.MACRO_FILE.name,
+        "macro_grading_series": root / MI.MACRO_GRADING_FILE.name,
         "connected_investigations": root / INV.INVESTIGATIONS_FILE.name,
         "contradictions": root / CT.CONTRADICTIONS_FILE.name,
         "research_syntheses": root / SYN.SYNTHESES_FILE.name,
