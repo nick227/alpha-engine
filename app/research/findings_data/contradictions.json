@@ -1,0 +1,183 @@
+{
+ "contract": "alpha-engine-contradictions/v1",
+ "generated_at": "2026-12-06T05:30:30+00:00",
+ "governance": {
+  "holdout_used": false,
+  "agent_holdout_access": "forbidden",
+  "holdout_lock_from": "2026-05-28"
+ },
+ "summary": {
+  "total_contradictions": 6,
+  "by_kind": {
+   "methodological_disagreement": 2,
+   "horizon_divergence": 1,
+   "regime_divergence": 2,
+   "subgroup_divergence": 1
+  },
+  "by_status": {
+   "regime_explained": 4,
+   "sample_limited": 1,
+   "unresolved": 1
+  }
+ },
+ "contradictions": [
+  {
+   "contradiction_id": "contra_knn_conformal_macro_vs_stock",
+   "title": "Nearest-neighbor conformal ranges help macro indexes but underperform on individual stocks",
+   "kind": "methodological_disagreement",
+   "status": "regime_explained",
+   "plain_explanation": "The exact same quantile-reweighting method lowered range error by 3.2% across 18 years of index & macro series yet worsened interval error by 2.2% on individual equities, so Alpha Engine closes the method for stocks.",
+   "side_a": {
+    "record_id": "investigation:inv_knn_conformal_stock_vs_macro_divergence",
+    "claim": "kNN conformal calibration improves interval score by 3.2% on the 18-year macro/ETF panel.",
+    "metric_summary": "Macro score change -3.2%"
+   },
+   "side_b": {
+    "record_id": "closed:knn_conformal:stock_closed",
+    "claim": "kNN conformal degrades 80% range quality by +2.2% relative to baseline volatility scaling on single stocks.",
+    "metric_summary": "Stock score change +2.2%"
+   },
+   "condition_explaining_difference": "Single-stock returns contain company-specific filing/news jumps across shorter pre-holdout history, making nearest historical neighbors noisier than parametric volatility scaling.",
+   "related_tickers": [
+    "SPY",
+    "AAPL",
+    "NVDA"
+   ],
+   "related_sectors": [
+    "Technology"
+   ]
+  },
+  {
+   "contradiction_id": "contra_long_horizon_equities_vs_fx",
+   "title": "Stock indexes stabilize over 6-12 months while major currency pairs trend",
+   "kind": "horizon_divergence",
+   "status": "regime_explained",
+   "plain_explanation": "Over 18 pre-holdout years, broad U.S. stock indexes grow steadily more likely to finish positive at 1 year with compressed variance, whereas major currencies display super-diffusive multi-quarter persistence.",
+   "side_a": {
+    "record_id": "horizon_study:252s",
+    "claim": "Broad U.S. stock indexes stay below random-walk variance at multi-month horizons and finish higher 78% of annual periods.",
+    "metric_summary": "Equity median annual VR=0.9526, positive=77.8%"
+   },
+   "side_b": {
+    "record_id": "investigation:inv_long_horizon_asset_class_scaling",
+    "claim": "Major currency pairs sustain multi-quarter trend variance well above daily-scaled expectations.",
+    "metric_summary": "FX median annual VR=2.7876, positive=61.5%"
+   },
+   "condition_explaining_difference": "Equity earnings yields anchor long-term drift and damp multi-month variance below pure random walks, while central-bank rate cycles create multi-year swings in currency exchange rates.",
+   "related_tickers": [
+    "SPY",
+    "QQQ",
+    "FX_EURUSD",
+    "FX_USDJPY"
+   ],
+   "related_sectors": []
+  },
+  {
+   "contradiction_id": "contra_annual_validation_macro_vs_stocks",
+   "title": "Annual evidence holds across 18-year indexes while single-stock annual claims stay unverified",
+   "kind": "methodological_disagreement",
+   "status": "sample_limited",
+   "plain_explanation": "One-year empirical baselines are measurable on our 18-year macro & ETF archive (~15-17 independent years), but the survivorship-free individual stock archive only spans 1 pre-holdout annual window.",
+   "side_a": {
+    "record_id": "horizon_study:252s",
+    "claim": "15 index, sector, commodity, and FX series meet the minimum independent-episode bar at 252 trading sessions.",
+    "metric_summary": "15 entities sufficient; mean 80% range hit 70%"
+   },
+   "side_b": {
+    "record_id": "open_question:pit_horizon_252s_sample",
+    "claim": "Single-stock pit_v4 panel has too few independent annual episodes for statistical inference.",
+    "metric_summary": "1 non-overlapping 252-session window (< 10 required)"
+   },
+   "condition_explaining_difference": "Longer single-stock survivorship-free history is required before treating any 6- or 12-month individual stock pattern as statistically established.",
+   "related_tickers": [
+    "SPY",
+    "AAPL"
+   ],
+   "related_sectors": []
+  },
+  {
+   "contradiction_id": "contra_high_vix_sectors_vs_dollar",
+   "title": "Equity sectors move in lockstep during high VIX while the U.S. dollar diverges",
+   "kind": "regime_divergence",
+   "status": "regime_explained",
+   "plain_explanation": "When VIX rises above 25, defensive equity sectors like utilities lock step more closely with the S&P 500, whereas the U.S. dollar index shifts into the opposite correlation direction.",
+   "side_a": {
+    "record_id": "discovery:xa_corr_shift_spy_xlu_vix25_vs_15",
+    "claim": "Utilities-to-S&P 21-day correlation jumps sharply higher when VIX > 25 vs VIX < 15.",
+    "metric_summary": "Correlation shift +0.383 (Holm p=0.000000)"
+   },
+   "side_b": {
+    "record_id": "discovery:xa_corr_shift_spy_fx_dollar_vix25_vs_15",
+    "claim": "U.S. Dollar Index-to-S&P correlation moves negatively when VIX > 25 vs VIX < 15.",
+    "metric_summary": "Correlation shift -0.234 (Holm p=0.00955)"
+   },
+   "condition_explaining_difference": "Diversification across stock sectors shrinks during equity selloffs, whereas defensive currency/cash positioning historically moves inversely to equities.",
+   "related_tickers": [
+    "SPY",
+    "XLU",
+    "FX_DOLLAR"
+   ],
+   "related_sectors": [
+    "Utilities"
+   ]
+  },
+  {
+   "contradiction_id": "contra_rate_cycles_commodities_vs_tech",
+   "title": "Federal Reserve policy cycles separate crude oil returns more reliably than growth stocks",
+   "kind": "regime_divergence",
+   "status": "unresolved",
+   "plain_explanation": "Quarterly returns in WTI crude oil show a significant spread between tightening and easing policy regimes after multiple-test correction, whereas apparent spreads in QQQ and XLK do not survive strict false-discovery control.",
+   "side_a": {
+    "record_id": "macro_study:macro_monetary_policy_cmd_wti_63s_hiking_vs_cutting",
+    "claim": "CMD_WTI 63-session returns differ meaningfully between policy-hiking and cutting regimes.",
+    "metric_summary": "Spread -16.1% (Holm p=0.0123)"
+   },
+   "side_b": {
+    "record_id": "macro_study:macro_monetary_policy_qqq_63s_hiking_vs_cutting",
+    "claim": "QQQ 63-session differences across hiking vs cutting regimes fail family-wide Holm correction.",
+    "metric_summary": "Spread -5.2% (Holm p=1.00)"
+   },
+   "condition_explaining_difference": "There have been relatively few independent multi-quarter Fed tightening/easing cycles since 2005, leaving equity-index macro contrasts statistically underpowered.",
+   "related_tickers": [
+    "CMD_WTI",
+    "QQQ",
+    "XLK",
+    "XLE"
+   ],
+   "related_sectors": [
+    "Energy",
+    "Technology"
+   ]
+  },
+  {
+   "contradiction_id": "contra_company_quality_vs_short_drift",
+   "title": "Sectors differ dramatically in operating margins, yet filing fundamentals rarely predict 21-day drift",
+   "kind": "subgroup_divergence",
+   "status": "regime_explained",
+   "plain_explanation": "SEC filings reveal stark structural differences in profitability, revenue growth, and debt across industries, but neither high absolute growth nor top sector-relative growth produces reliable post-filing 21-day price drift.",
+   "side_a": {
+    "record_id": "fundamental_study:cross_sector_operating_margin_dispersion",
+    "claim": "Operating profitability differs systematically across all 11 GICS sectors in SEC EDGAR filings.",
+    "metric_summary": "Kruskal-Wallis H=21.8, n=56"
+   },
+   "side_b": {
+    "record_id": "fundamental_study:fund_high_vs_low_rev_yoy_post_21s_ret",
+    "claim": "Fast YoY revenue growth fails to predict higher post-filing 21-session stock returns.",
+    "metric_summary": "21d diff -0.96% (p=0.42)"
+   },
+   "condition_explaining_difference": "Publicly filed financial statements explain long-run business economics and balance-sheet resilience, not unpriced short-term directional returns.",
+   "related_tickers": [
+    "AAPL",
+    "MSFT",
+    "WMT",
+    "JPM"
+   ],
+   "related_sectors": [
+    "Technology",
+    "Consumer Staples",
+    "Financials"
+   ]
+  }
+ ],
+ "artifact_sha256": "08d38eb1044451cf8e2c9bb52d69a0306403426a9fef386aeb0a29ff7e8f1607"
+}

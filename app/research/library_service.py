@@ -55,6 +55,9 @@ _METHODOLOGY_NOTES: dict[str, str] = {
     "multi_horizon_study": "Horizon-scaling variance ratio and walk-forward 80% range calibration across 1s, 5s, 21s, and 63s windows.",
     "fundamental_study": "Point-in-time SEC EDGAR XBRL post-filing event study indexed strictly by SEC `filed` date.",
     "macro_study": "ALFRED first-known vintage macro regime partition (available_at < session) with Holm-adjusted contrasts.",
+    "connected_investigation": "Pre-holdout follow-up study testing or explaining an earlier discovery, negative result, or cross-dataset pattern.",
+    "contradiction": "Documented empirical contradiction or regime-conditional disagreement comparing two real published findings.",
+    "research_synthesis": "Plain-language synthesis connecting supporting studies, ruled-out paths, and contradictions into actionable conclusions.",
     "unresolved_question": "Open scientific question surfaced by tentative signals or insufficient pre-holdout sample size.",
 }
 
@@ -77,11 +80,11 @@ def _infer_dataset(item: dict[str, Any]) -> str:
         return ds
     cat = str(item.get("category") or "")
     rid = str(item.get("id") or "")
-    if cat == "fundamental_study":
-        return "sec_edgar_xbrl"
+    if cat in ("fundamental_study", "connected_investigation") and "sandbox" not in rid:
+        return "sec_edgar_xbrl" if "growth" in rid or "leverage" in rid or "vol_decay" in rid else ("sandbox_v1" if "asset_class" in rid else "pit_v4")
     if cat == "macro_study":
         return "alfred_macro_vintages"
-    if cat in ("multi_horizon_study",) or "sandbox" in rid:
+    if cat in ("multi_horizon_study", "research_synthesis", "contradiction") or "sandbox" in rid:
         return "sandbox_v1"
     if cat == "forward_strategy" or "prod_forward" in rid:
         return "live_session_bars"
@@ -123,6 +126,12 @@ def _graph_node_for_record(record: dict[str, Any], nodes_by_id: dict[str, dict[s
         candidates.append(f"finding:macro:{rid.split(':', 1)[1]}")
     elif rid == "base_rates:pit_v4_summary":
         candidates.append("finding:base_rates_dispersion")
+    elif rid.startswith("investigation:"):
+        candidates.append(rid)
+    elif rid.startswith("contradiction:"):
+        candidates.append(rid)
+    elif rid.startswith("synthesis:"):
+        candidates.append(rid)
     req_id = record.get("request_id")
     if req_id:
         candidates.extend([f"experiment:commissioned:{req_id}", f"hypothesis:commissioned:{req_id}"])

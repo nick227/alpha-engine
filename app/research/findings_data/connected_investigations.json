@@ -1,0 +1,164 @@
+{
+ "contract": "alpha-engine-connected-investigations/v1",
+ "generated_at": "2026-12-06T05:30:30+00:00",
+ "governance": {
+  "holdout_used": false,
+  "agent_holdout_access": "forbidden",
+  "holdout_lock_from": "2026-05-28"
+ },
+ "summary": {
+  "total_investigations": 5,
+  "supported": 2,
+  "mixed_or_not_supported": 1,
+  "insufficient_sample": 2
+ },
+ "investigations": [
+  {
+   "investigation_id": "inv_sector_relative_growth_post_21s",
+   "title": "Do sector-relative revenue leaders outperform slow peers after SEC filings?",
+   "plain_summary": "Comparing companies to peers in their own sector instead of using a single global growth cutoff shows no reliable post-filing 21-session return advantage (top tertile vs bottom tertile diff +1.51%, p=0.165).",
+   "origin_record_ids": [
+    "fundamental_study:fund_high_vs_low_rev_yoy_post_21s_ret",
+    "fundamental_study:cross_sector_revenue_yoy_pct_dispersion"
+   ],
+   "relation_type": "follows_up",
+   "hypothesis": "Top-tertile sector-relative revenue growers outperform bottom-tertile sector peers over 21 sessions following SEC filing dates.",
+   "methodology": "Point-in-time SEC filings (< 2026-05-28) ranked within GICS sector percentiles; non-jump 21-session post-filing returns evaluated via two-sample test.",
+   "dataset": "sec_edgar_xbrl",
+   "sample_size": 251,
+   "verdict": "not_supported",
+   "metrics": {
+    "n_top_tertile": 97,
+    "n_bottom_tertile": 97,
+    "top_mean_r21": 0.018894,
+    "bottom_mean_r21": 0.003749,
+    "diff": 0.015146,
+    "t_stat": 1.3894,
+    "p_value": 0.16472153
+   },
+   "limitations": [
+    "Current sector percentile uses recent quarterly snapshots across 75 large-cap equities paired against pre-holdout filing events."
+   ],
+   "next_questions": [
+    "Test multi-quarter consensus surprise once point-in-time consensus history exceeds 8 quarters."
+   ]
+  },
+  {
+   "investigation_id": "inv_balance_sheet_leverage_yield_curve",
+   "title": "Does lower debt protect post-filing returns when the yield curve is flat or inverted?",
+   "plain_summary": "Across 8 pre-holdout filings under flat or inverted yield curves (10Y-2Y <= 0.25%), sample size under inverted/flat curve regimes is too small for hypothesis testing.",
+   "origin_record_ids": [
+    "fundamental_study:cross_sector_debt_to_equity_dispersion",
+    "macro_study:macro_yield_curve_fx_dollar_63s_inverted_vs_steep"
+   ],
+   "relation_type": "refines",
+   "hypothesis": "Below-median debt-to-equity companies outperform above-median peers over 21 sessions after SEC filings when T10Y2Y <= 0.25%.",
+   "methodology": "Joins ALFRED first-known T10Y2Y at SEC filed date against pit_bars post-filing 21s returns before 2026-05-28.",
+   "dataset": "sec_edgar_xbrl",
+   "sample_size": 8,
+   "verdict": "insufficient_sample",
+   "metrics": {
+    "median_debt_to_equity_cutoff": 0.6927,
+    "n_low_leverage": 2,
+    "n_high_leverage": 6,
+    "diff": null,
+    "t_stat": null,
+    "p_value": null
+   },
+   "limitations": [
+    "Most pre-holdout pit_v4 filings cluster in 2024-2026; longer multi-cycle balance-sheet tests await historical XBRL backfill."
+   ],
+   "next_questions": [
+    "Test cash-to-debt buffer behavior during wide credit-spread regimes (BAMLH0A0HYM2 > 4.5%)."
+   ]
+  },
+  {
+   "investigation_id": "inv_long_horizon_asset_class_scaling",
+   "title": "Why do stock indexes mean-revert at 6-12 months while major currencies trend?",
+   "plain_summary": "Over 18 years of pre-holdout data, stock indexes & sector ETFs average 76.5% positive annual periods with compressed variance ratios (median 0.78), whereas major currency pairs exhibit higher long-horizon variance persistence (median 2.31).",
+   "origin_record_ids": [
+    "horizon_study:21s",
+    "horizon_study:126s",
+    "horizon_study:252s"
+   ],
+   "relation_type": "refines",
+   "hypothesis": "Major FX variance ratios at 126s-252s exceed equity index & sector ETF variance ratios across 18 years of sandbox_v1 history.",
+   "methodology": "Compares Lo-MacKinlay non-overlapping 126s & 252s variance ratios between equities and FX in multi_horizon_science.json.",
+   "dataset": "sandbox_v1",
+   "sample_size": 31,
+   "verdict": "insufficient_sample",
+   "metrics": {
+    "equity_median_vr": 0.777,
+    "fx_median_vr": 2.3068,
+    "equity_mean_pct_positive_252s": 0.7649,
+    "diff": null,
+    "t_stat": null,
+    "p_value": null
+   },
+   "limitations": [
+    "Non-overlapping 252s windows yield ~15-17 observations per asset over 18 years, so multi-decade structural shifts can skew FX pair variance."
+   ],
+   "next_questions": [
+    "Test whether volatility-scaled annual price bands maintain ~80% coverage across interest-rate regimes."
+   ]
+  },
+  {
+   "investigation_id": "inv_knn_conformal_stock_vs_macro_divergence",
+   "title": "Why nearest-neighbor range calibration helps macro ETFs but hurts individual stocks",
+   "plain_summary": "Nearest-neighbor conformal interval adjustment lowered interval error by 3.2% across 18 years of stable macro/index data, but increased interval error by 2.2% on 4.5-year single-stock panels where company-specific shocks and shorter history introduce noisy neighbors.",
+   "origin_record_ids": [
+    "closed:knn_conformal:stock_closed",
+    "lab:run_5c10a72514b6",
+    "lab:run_59a3d6edd2cf"
+   ],
+   "relation_type": "challenges",
+   "hypothesis": "Method benefit of kNN conformal quantile reweighting depends strongly on panel depth and cross-sectional homogeneity.",
+   "methodology": "Synthesizes walk-forward Winkler interval scores across recorded lab_ledger kNN trials vs baseline price_range/v2 on sandbox_v1 vs pit_v4.",
+   "dataset": "pit_v4",
+   "sample_size": 5,
+   "verdict": "supported",
+   "metrics": {
+    "macro_interval_score_change_pct": -3.2,
+    "stock_interval_score_change_pct": 2.2,
+    "lab_knn_trials_evaluated": 5
+   },
+   "limitations": [
+    "Closing kNN conformal for single stocks prevents overfitting to sparse recent stock regimes until multi-decade stock panels are assembled."
+   ],
+   "next_questions": [
+    "Test sector-pooled conformal residuals rather than idiosyncratic ticker-level neighbors."
+   ]
+  },
+  {
+   "investigation_id": "inv_post_filing_vol_decay_21s",
+   "title": "Does post-filing price turbulence persist into weeks 2-4 or fade back to baseline?",
+   "plain_summary": "Comparing 40 filings with large initial 5-session moves (|z5| >= 1.5) against 163 muted filings shows subsequent 16-session turbulence remains measurably higher (+0.35 sigma units, p=0.0089).",
+   "origin_record_ids": [
+    "discovery:vol_spy_vix_gt25_vs_lt15_abs_y5",
+    "fundamental_study:fund_margin_expand_vs_compress_post_5s_z"
+   ],
+   "relation_type": "follows_up",
+   "hypothesis": "Large initial 5s post-filing standardized moves (|z5| >= 1.5) are followed by higher standardized dispersion during sessions 6-21.",
+   "methodology": "Measures standardized residual move dispersion |z16| (sessions 6..21 normalized by pre-filing 21d volatility) across pre-holdout pit_bars.",
+   "dataset": "sec_edgar_xbrl",
+   "sample_size": 265,
+   "verdict": "supported",
+   "metrics": {
+    "n_large_initial_move": 40,
+    "n_muted_initial_move": 163,
+    "large_mean_z16": 0.8493,
+    "muted_mean_z16": 0.4961,
+    "diff": 0.3532,
+    "t_stat": 2.6166,
+    "p_value": 0.00888068
+   },
+   "limitations": [
+    "Standardization uses pre-filing realized volatility; earnings/filing implied vol crush is not directly observed without options data."
+   ],
+   "next_questions": [
+    "Compare initial reaction direction against 21s drift to test post-earnings announcement drift vs overreaction."
+   ]
+  }
+ ],
+ "artifact_sha256": "79cb9b3d2a06f555601858790eae5926b4766a479488a9051ef856e47838152e"
+}
