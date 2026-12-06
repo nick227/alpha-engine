@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -101,7 +101,14 @@ def test_stale_inputs_block_and_write_nothing(db: str, monkeypatch: pytest.Monke
     assert A.read_status(db)["state"] == "blocked"
 
 
-def test_run_persists_forward_candidates_and_preserves_legacy_rows(db: str) -> None:
+def test_run_persists_forward_candidates_and_preserves_legacy_rows(db: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = datetime(2026, 11, 29, 18, 0, 0, tzinfo=timezone.utc)
+            return base if tz is None else base.astimezone(tz)
+
+    monkeypatch.setattr(A, "datetime", _FixedDatetime)
     conn = sqlite3.connect(db)
     A._ensure_output_tables(conn)
     conn.execute("INSERT INTO discovery_candidates VALUES ('default','2026-11-30','LEGACY','silent_compounder',0.9,"

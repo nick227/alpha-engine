@@ -47,6 +47,24 @@ def test_xbrl_discrete_period_extraction_and_yoy_margins() -> None:
     assert q25["derived"]["operating_margin_yoy_bps"] == pytest.approx(500.0)
 
 
+def test_columnar_pack_unpack_roundtrip() -> None:
+    sample = {
+        "AAPL": [
+            {
+                "period_end": "2025-03-31",
+                "filed": "2025-05-02",
+                "period_type": "quarterly",
+                "form": "10-Q",
+                "metrics": {"revenue": 1000.0, "operating_income": 300.0},
+                "derived": {"operating_margin": 0.3, "revenue_yoy_pct": 0.1},
+            }
+        ]
+    }
+    schema, rows = FN.pack_companies_columnar(sample)
+    unpacked = FN.unpack_fundamentals_payload({"filing_schema": schema, "companies_rows": rows})
+    assert unpacked["companies"] == sample
+
+
 def test_xbrl_balance_sheet_stability_extraction() -> None:
     sample_facts = {
         "facts": {
@@ -110,7 +128,8 @@ def test_packaged_fundamentals_pit_as_of_filter_and_http_route(tmp_path: Path, m
 
     full = FN.load_fundamentals(ticker="AAPL", include_history=True)
     assert full["status"] == "available"
-    assert full["summary"]["companies_covered"] >= 60
+    assert full["summary"]["companies_covered"] >= 110
+    assert full["summary"]["total_filings_stored"] >= 2000
     assert len(full["summary"]["sectors_covered"]) >= 10
     assert full["companies"][0]["sector"] == "Technology"
     assert full["governance"]["point_in_time_key"] == "sec_filed_date"

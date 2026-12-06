@@ -1,6 +1,6 @@
 {
  "contract": "alpha-engine-multi-horizon-science/v1",
- "generated_at": "2026-12-06T00:45:29+00:00",
+ "generated_at": "2026-12-06T06:59:36+00:00",
  "governance": {
   "holdout_used": false,
   "agent_holdout_access": "forbidden",

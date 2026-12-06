@@ -281,9 +281,17 @@ def build_stock_dossier(conn: sqlite3.Connection | None, ticker: str, *, as_of: 
     for item in inv.get("investigations") or []:
         _push_rec(f"investigation:{item['investigation_id']}", item["title"], "connected_investigation", item["verdict"], "Applies across tracked equities")
 
+    relevant_contradictions: list[dict[str, Any]] = []
     for c in contra.get("contradictions") or []:
         if sym in (c.get("related_tickers") or []) or (sector and sector in (c.get("related_sectors") or [])) or c["kind"] == "subgroup_divergence":
             _push_rec(f"contradiction:{c['contradiction_id']}", c["title"], "contradiction", c["status"], f"Related to {sector or sym}")
+            if len(relevant_contradictions) < 4:
+                relevant_contradictions.append({
+                    "contradiction_id": c["contradiction_id"],
+                    "title": c["title"],
+                    "status": c["status"],
+                    "plain_explanation": c["plain_explanation"],
+                })
 
     for f in reg.get("findings") or []:
         txt = json.dumps(f).lower()
@@ -291,6 +299,15 @@ def build_stock_dossier(conn: sqlite3.Connection | None, ticker: str, *, as_of: 
             _push_rec(f["id"], f["title"], f["category"], f["status"], f"Relevant to {sym} / fundamentals")
         if len(relevant_records) >= 12:
             break
+
+    allowed_topics = {
+        "Corporate Fundamentals",
+        "Uncertainty & Volatility",
+        "Directional Signals",
+        "Open Questions & Conflicts",
+    }
+    if fund_entry is not None:
+        allowed_topics.add("Corporate Filings & Reactions")
 
     relevant_syntheses = [
         {
@@ -301,7 +318,7 @@ def build_stock_dossier(conn: sqlite3.Connection | None, ticker: str, *, as_of: 
             "topic": s["topic"],
         }
         for s in (syn.get("syntheses") or [])
-        if s["topic"] in ("Corporate Fundamentals", "Uncertainty & Volatility", "Directional Signals", "Open Questions & Conflicts")
+        if s["topic"] in allowed_topics
     ]
 
     plain_summary = _plain_dossier_summary(
@@ -352,6 +369,7 @@ def build_stock_dossier(conn: sqlite3.Connection | None, ticker: str, *, as_of: 
         "scientific_evidence": {
             "records": relevant_records[:12],
             "syntheses": relevant_syntheses,
+            "contradictions": relevant_contradictions,
         },
         "limitations": limitations,
         "governance": {
