@@ -251,6 +251,8 @@ class MarketDataScheduler:
 
     def stop(self) -> None:
         self._stop.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=5.0)
 
 
 def main() -> int:

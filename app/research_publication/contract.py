@@ -12,6 +12,7 @@ import base64
 import hashlib
 import json
 import os
+import threading
 import time
 from typing import Any
 
@@ -20,6 +21,9 @@ from app.internal_read_v1.research_trace import _canonical
 PUBLICATION_VERSION = "research-publication/v1"
 SYNC_VERSION = "bar-sync/v1"
 MAX_CLOCK_SKEW_SECONDS = 300
+_MAX_REPLAY_ENTRIES = 10_000
+_REPLAY_LOCK = threading.Lock()
+_SEEN_SIGNATURES: dict[tuple[str, str, str], float] = {}
 HEADER_KEY_ID = "x-research-key-id"
 HEADER_TIMESTAMP = "x-research-timestamp"
 HEADER_SIGNATURE = "x-research-signature"
@@ -57,7 +61,32 @@ def _public_keys() -> dict[str, bytes]:
         return {}
 
 
-def verify_request(method: str, path_qs: str, headers: dict[str, str], body: bytes, *, now: float | None = None) -> tuple[bool, str, str | None]:
+def _record_and_check_replay(key_id: str, ts: str, sig_b64: str, current_time: float) -> bool:
+    """Returns True if this (key_id, ts, sig_b64) was already seen within the skew window."""
+    sig_key = (key_id, ts, sig_b64)
+    cutoff = current_time - MAX_CLOCK_SKEW_SECONDS
+    with _REPLAY_LOCK:
+        if sig_key in _SEEN_SIGNATURES and _SEEN_SIGNATURES[sig_key] >= cutoff:
+            return True
+        if len(_SEEN_SIGNATURES) >= _MAX_REPLAY_ENTRIES:
+            expired = [k for k, seen_at in _SEEN_SIGNATURES.items() if seen_at < cutoff]
+            for k in expired:
+                _SEEN_SIGNATURES.pop(k, None)
+            while len(_SEEN_SIGNATURES) >= _MAX_REPLAY_ENTRIES:
+                _SEEN_SIGNATURES.pop(next(iter(_SEEN_SIGNATURES)))
+        _SEEN_SIGNATURES[sig_key] = current_time
+    return False
+
+
+def verify_request(
+    method: str,
+    path_qs: str,
+    headers: dict[str, str],
+    body: bytes,
+    *,
+    now: float | None = None,
+    reject_replay: bool = False,
+) -> tuple[bool, str, str | None]:
     """Returns (ok, reason, key_id). Fails closed on any missing or malformed part."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -70,8 +99,9 @@ def verify_request(method: str, path_qs: str, headers: dict[str, str], body: byt
     keys = _public_keys()
     if key_id not in keys:
         return False, "unknown_publisher_key", key_id
+    current_time = time.time() if now is None else now
     try:
-        skew = abs((time.time() if now is None else now) - int(ts))
+        skew = abs(current_time - int(ts))
     except ValueError:
         return False, "invalid_timestamp", key_id
     if skew > MAX_CLOCK_SKEW_SECONDS:
@@ -82,6 +112,8 @@ def verify_request(method: str, path_qs: str, headers: dict[str, str], body: byt
         )
     except (InvalidSignature, ValueError, TypeError):
         return False, "invalid_signature", key_id
+    if reject_replay and _record_and_check_replay(key_id, ts, sig_b64, current_time):
+        return False, "replay_detected", key_id
     return True, "ok", key_id
 
 

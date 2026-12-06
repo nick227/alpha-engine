@@ -705,12 +705,38 @@ def _write_conn():
     return sqlite3.connect(_db_file(), timeout=30, isolation_level=None)
 
 
+_MAX_WORKER_BODY_BYTES = 1024 * 1024  # 1 MiB
+
+
 async def _verify_worker(request: Request) -> tuple[str, bytes]:
     from app.research_publication.contract import verify_request
 
-    body = await request.body()
+    cl_raw = request.headers.get("content-length")
+    if cl_raw is not None:
+        try:
+            if int(cl_raw) > _MAX_WORKER_BODY_BYTES:
+                raise HTTPException(status_code=413, detail={"error": "payload_too_large"})
+        except ValueError:
+            raise HTTPException(status_code=400, detail={"error": "invalid_content_length"})
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > _MAX_WORKER_BODY_BYTES:
+            raise HTTPException(status_code=413, detail={"error": "payload_too_large"})
+        chunks.append(chunk)
+    body = b"".join(chunks)
+
     path_qs = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-    ok, reason, key_id = verify_request(request.method, path_qs, {k.lower(): v for k, v in request.headers.items()}, body)
+    is_mutating = request.method.upper() in ("POST", "PUT", "DELETE", "PATCH")
+    ok, reason, key_id = verify_request(
+        request.method,
+        path_qs,
+        {k.lower(): v for k, v in request.headers.items()},
+        body,
+        reject_replay=is_mutating,
+    )
     if not ok:
         raise HTTPException(status_code=401, detail={"error": "unauthorized", "reason": reason})
     return str(key_id), body
@@ -1429,8 +1455,8 @@ async def market_data_coverage(request: Request) -> dict[str, Any]:
     if not key or not hmac.compare_digest(request.headers.get('x-internal-key', ''), key):
         raise HTTPException(status_code=401, detail='service key required')
     from app.market_data.coverage import replace_coverage, normalize_symbols
-    payload = await request.json()
     try:
+        payload = await request.json()
         symbols = normalize_symbols(payload.get('symbols'))
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
