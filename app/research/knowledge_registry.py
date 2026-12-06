@@ -38,6 +38,9 @@ VALID_CATEGORIES = (
     "multi_horizon_study",
     "fundamental_study",
     "macro_study",
+    "connected_investigation",
+    "contradiction",
+    "research_synthesis",
     "unresolved_question",
 )
 VALID_STATUSES = ("supported", "unsupported", "experimental", "closed", "calibration")
@@ -586,13 +589,16 @@ def build_knowledge_registry(
                 }
             )
 
+    from app.research import contradictions as CT
     from app.research import discovery_engine as DE
     from app.research import fundamentals as FN
     from app.research import incremental_refresh as IRF
     from app.research import industry_research as IR
+    from app.research import investigations as INV
     from app.research import knowledge_graph as KG
     from app.research import macro_intelligence as MI
     from app.research import multi_horizon as MH
+    from app.research import syntheses as SYN
 
     disc_data = DE.load_discoveries(findings_path=DE.FINDINGS_FILE, limit=100)
     disc_supported = 0
@@ -714,6 +720,68 @@ def build_knowledge_registry(
                 }
             )
 
+    inv_data = INV.load_investigations()
+    inv_count = 0
+    if inv_data.get("status") == "available":
+        for item in inv_data.get("investigations") or []:
+            inv_count += 1
+            iv = str(item.get("verdict") or "not_supported")
+            findings.append(
+                {
+                    "id": f"investigation:{item['investigation_id']}",
+                    "category": "connected_investigation",
+                    "title": str(item.get("title") or item["investigation_id"]),
+                    "status": "supported" if iv == "supported" else ("experimental" if iv in ("mixed", "insufficient_sample") else "unsupported"),
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": None,
+                    "sample": {"dataset": item.get("dataset"), "sample_size": item.get("sample_size")},
+                    "metrics": item.get("metrics") or {},
+                    "limitations": list(item.get("limitations") or []),
+                    "source_ref": f"alpha-engine:investigation:{item['investigation_id']}",
+                }
+            )
+
+    contra_data = CT.load_contradictions()
+    contra_count = 0
+    if contra_data.get("status") == "available":
+        for c in contra_data.get("contradictions") or []:
+            contra_count += 1
+            findings.append(
+                {
+                    "id": f"contradiction:{c['contradiction_id']}",
+                    "category": "contradiction",
+                    "title": str(c.get("title") or c["contradiction_id"]),
+                    "status": "experimental",
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": None,
+                    "sample": {"kind": c.get("kind"), "related_tickers": c.get("related_tickers") or []},
+                    "metrics": {"status": c.get("status")},
+                    "limitations": [str(c.get("condition_explaining_difference") or "")],
+                    "source_ref": f"alpha-engine:contradiction:{c['contradiction_id']}",
+                }
+            )
+
+    syn_data = SYN.load_syntheses()
+    syn_count = 0
+    if syn_data.get("status") == "available":
+        for s in syn_data.get("syntheses") or []:
+            syn_count += 1
+            conf = str(s.get("confidence_label") or "moderate_evidence")
+            findings.append(
+                {
+                    "id": f"synthesis:{s['synthesis_id']}",
+                    "category": "research_synthesis",
+                    "title": str(s.get("title") or s["synthesis_id"]),
+                    "status": "supported" if conf == "high_evidence" else "experimental",
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": None,
+                    "sample": s.get("evidence_summary") or {},
+                    "metrics": {"confidence_label": conf},
+                    "limitations": list(s.get("limitations") or []),
+                    "source_ref": f"alpha-engine:synthesis:{s['synthesis_id']}",
+                }
+            )
+
     graph = KG.build_knowledge_graph(conn)
     unresolved_count = 0
     for q_node in graph.get("nodes") or []:
@@ -777,6 +845,9 @@ def build_knowledge_registry(
             "commissioned_experiments_published": commissioned_published,
             "discoveries_supported": disc_supported,
             "discoveries_not_supported": disc_unsupported,
+            "investigations_count": inv_count,
+            "contradictions_count": contra_count,
+            "syntheses_count": syn_count,
             "unresolved_questions_count": unresolved_count,
             "knowledge_graph_nodes": graph["summary"]["total_nodes"],
             "knowledge_graph_edges": graph["summary"]["total_edges"],

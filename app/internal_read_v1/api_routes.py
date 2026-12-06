@@ -839,6 +839,40 @@ def api_research_refresh_status() -> dict[str, Any]:
     return load_refresh_status()
 
 
+@router.get("/research/contradictions")
+def api_research_contradictions(
+    kind: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+) -> dict[str, Any]:
+    """Empirical contradictions, methodological disagreements, and regime divergences
+    (contract alpha-engine-contradictions/v1)."""
+    from app.research.contradictions import load_contradictions
+
+    return load_contradictions(kind=kind, status=status, q=q)
+
+
+@router.get("/research/syntheses")
+def api_research_syntheses() -> dict[str, Any]:
+    """Plain-language scientific synthesis publications connecting multiple experiments
+    (contract alpha-engine-research-syntheses/v1)."""
+    from app.research.syntheses import load_syntheses
+
+    return load_syntheses()
+
+
+@router.get("/research/syntheses/{synthesis_id}")
+def api_research_synthesis_detail(synthesis_id: str) -> dict[str, Any]:
+    """Single Research Synthesis Publication with linked records and limitations
+    (contract alpha-engine-research-syntheses/v1)."""
+    from app.research.syntheses import get_synthesis
+
+    out = get_synthesis(synthesis_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="synthesis not found")
+    return out
+
+
 @router.get("/research/fundamentals")
 def api_research_fundamentals(
     ticker: str | None = None,

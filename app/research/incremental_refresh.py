@@ -149,6 +149,41 @@ def run_incremental_refresh(
                 "experiments": len(snap.get("experiments") or []),
             })
 
+        from app.research import contradictions as CT
+        from app.research import investigations as INV
+        from app.research import syntheses as SYN
+
+        inv_out = INV.build_connected_investigations(
+            fundamentals_path=store_dir / "fundamental_intelligence.json",
+            industries_path=store_dir / IR.INDUSTRIES_FILE.name,
+            horizon_path=store_dir / MH.SCIENCE_FILE.name,
+            lab_ledger_path=store_dir / KR.LAB_LEDGER_FILE.name,
+            out_path=store_dir / INV.INVESTIGATIONS_FILE.name,
+        )
+        steps.append({"step": "connected_investigations", "status": "rebuilt", **inv_out["summary"]})
+
+        contra_out = CT.build_contradictions(
+            investigations_path=store_dir / INV.INVESTIGATIONS_FILE.name,
+            horizon_path=store_dir / MH.SCIENCE_FILE.name,
+            discovery_path=store_dir / "discovery_findings.json",
+            macro_path=store_dir / "macro_intelligence.json",
+            fundamentals_path=store_dir / "fundamental_intelligence.json",
+            industries_path=store_dir / IR.INDUSTRIES_FILE.name,
+            out_path=store_dir / CT.CONTRADICTIONS_FILE.name,
+        )
+        steps.append({"step": "contradictions", "status": "rebuilt", **contra_out["summary"]})
+
+        syn_out = SYN.build_syntheses(
+            fundamentals_path=store_dir / "fundamental_intelligence.json",
+            industries_path=store_dir / IR.INDUSTRIES_FILE.name,
+            horizon_path=store_dir / MH.SCIENCE_FILE.name,
+            macro_path=store_dir / "macro_intelligence.json",
+            investigations_path=store_dir / INV.INVESTIGATIONS_FILE.name,
+            contradictions_path=store_dir / CT.CONTRADICTIONS_FILE.name,
+            out_path=store_dir / SYN.SYNTHESES_FILE.name,
+        )
+        steps.append({"step": "research_syntheses", "status": "rebuilt", **syn_out["summary"]})
+
     from app.research import publish_registry as PR
 
     verify_res = PR.verify_artifacts(store_dir=store_dir)
