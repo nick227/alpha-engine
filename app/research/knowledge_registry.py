@@ -588,6 +588,7 @@ def build_knowledge_registry(
 
     from app.research import discovery_engine as DE
     from app.research import fundamentals as FN
+    from app.research import industry_research as IR
     from app.research import knowledge_graph as KG
     from app.research import macro_intelligence as MI
     from app.research import multi_horizon as MH
@@ -667,6 +668,29 @@ def build_knowledge_registry(
                     "metrics": {k: st.get(k) for k in ("diff", "t_stat", "p_value", "verdict") if st.get(k) is not None},
                     "limitations": list(fn_data.get("limitations") or []),
                     "source_ref": f"alpha-engine:fundamental-study:{st['id']}",
+                }
+            )
+
+    ir_data = IR.load_industries()
+    if ir_data.get("status") == "available":
+        for cst in ir_data.get("cross_sector_studies") or []:
+            sv = str(cst.get("verdict") or "not_supported")
+            findings.append(
+                {
+                    "id": f"fundamental_study:{cst['id']}",
+                    "category": "fundamental_study",
+                    "title": str(cst.get("hypothesis") or cst["id"]),
+                    "status": "supported" if sv == "supported" else "unsupported",
+                    "evidence_kind": "historical_simulation",
+                    "horizon_sessions": None,
+                    "sample": {"groups": cst.get("groups"), "observations": cst.get("observations")},
+                    "metrics": {
+                        k: cst.get(k)
+                        for k in ("h_statistic", "df", "approx_p_value", "significant_dispersion")
+                        if cst.get(k) is not None
+                    },
+                    "limitations": list(ir_data.get("limitations") or []),
+                    "source_ref": f"alpha-engine:industry-study:{cst['id']}",
                 }
             )
 

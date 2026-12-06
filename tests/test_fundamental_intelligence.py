@@ -47,12 +47,72 @@ def test_xbrl_discrete_period_extraction_and_yoy_margins() -> None:
     assert q25["derived"]["operating_margin_yoy_bps"] == pytest.approx(500.0)
 
 
+def test_xbrl_balance_sheet_stability_extraction() -> None:
+    sample_facts = {
+        "facts": {
+            "us-gaap": {
+                "Revenues": {
+                    "units": {
+                        "USD": [
+                            {"form": "10-Q", "start": "2025-01-01", "end": "2025-03-31", "filed": "2025-05-01", "val": 1000.0},
+                        ]
+                    }
+                },
+                "NetCashProvidedByUsedInOperatingActivities": {
+                    "units": {
+                        "USD": [
+                            {"form": "10-Q", "start": "2025-01-01", "end": "2025-03-31", "filed": "2025-05-01", "val": 250.0},
+                        ]
+                    }
+                },
+                "Assets": {
+                    "units": {
+                        "USD": [
+                            {"form": "10-Q", "end": "2025-03-31", "filed": "2025-05-01", "val": 5000.0},
+                        ]
+                    }
+                },
+                "StockholdersEquity": {
+                    "units": {
+                        "USD": [
+                            {"form": "10-Q", "end": "2025-03-31", "filed": "2025-05-01", "val": 2000.0},
+                        ]
+                    }
+                },
+                "LongTermDebtNoncurrent": {
+                    "units": {
+                        "USD": [
+                            {"form": "10-Q", "end": "2025-03-31", "filed": "2025-05-01", "val": 1000.0},
+                        ]
+                    }
+                },
+                "CashAndCashEquivalentsAtCarryingValue": {
+                    "units": {
+                        "USD": [
+                            {"form": "10-Q", "end": "2025-03-31", "filed": "2025-05-01", "val": 600.0},
+                        ]
+                    }
+                },
+            }
+        }
+    }
+    recs = FN.extract_discrete_periods(sample_facts, "TEST")
+    assert len(recs) == 1
+    d = recs[0]["derived"]
+    assert d["cfo_margin"] == pytest.approx(0.25)
+    assert d["debt_to_equity"] == pytest.approx(0.5)
+    assert d["cash_to_debt"] == pytest.approx(0.6)
+
+
 def test_packaged_fundamentals_pit_as_of_filter_and_http_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert FN.FUNDAMENTALS_FILE.exists(), "fundamental_intelligence.json must be packaged"
-    assert FN.FUNDAMENTALS_FILE.stat().st_size < 200 * 1024
+    assert FN.FUNDAMENTALS_FILE.stat().st_size < 1024 * 1024
 
     full = FN.load_fundamentals(ticker="AAPL", include_history=True)
     assert full["status"] == "available"
+    assert full["summary"]["companies_covered"] >= 60
+    assert len(full["summary"]["sectors_covered"]) >= 10
+    assert full["companies"][0]["sector"] == "Technology"
     assert full["governance"]["point_in_time_key"] == "sec_filed_date"
     assert full["governance"]["holdout_used"] is False
     aapl_hist = full["companies"][0]["history"]
