@@ -18,17 +18,18 @@ from app.research import syntheses as SYN
 def test_investigations_contradictions_and_syntheses_artifacts() -> None:
     inv = INV.load_investigations()
     assert inv["status"] == "available"
-    assert len(inv["investigations"]) >= 5
+    assert len(inv["investigations"]) >= 9
     assert inv["governance"]["holdout_used"] is False
 
     contra = CT.load_contradictions()
     assert contra["status"] == "available"
-    assert len(contra["contradictions"]) >= 5
+    assert len(contra["contradictions"]) >= 7
+    contra_ids = {c["contradiction_id"] for c in contra["contradictions"]}
     assert contra["governance"]["holdout_used"] is False
 
     syn = SYN.load_syntheses()
     assert syn["status"] == "available"
-    assert len(syn["syntheses"]) >= 5
+    assert len(syn["syntheses"]) >= 7
     assert syn["governance"]["holdout_used"] is False
 
     reg = KR.build_knowledge_registry(None)
@@ -36,6 +37,11 @@ def test_investigations_contradictions_and_syntheses_artifacts() -> None:
     for s in syn["syntheses"]:
         for rid in s["supporting_record_ids"] + s["negative_result_ids"] + s["contradicting_record_ids"]:
             assert rid in valid_ids, f"Unresolved synthesis ref: {rid}"
+        for cid in s.get("contradiction_ids") or []:
+            assert cid in contra_ids, f"Unresolved synthesis contradiction_id: {cid}"
+        cited = s.get("cited_studies") or []
+        assert len(cited) >= 1
+        assert all(str(c.get("title") or "").strip() for c in cited)
 
     graph = KG.build_knowledge_graph(None)
     node_ids = {n["id"] for n in graph["nodes"]}

@@ -18,7 +18,7 @@ def test_build_industry_research_and_percentiles(tmp_path: Path) -> None:
     assert out["contract"] == IR.CONTRACT
     assert out["governance"]["point_in_time_key"] == "sec_filed_date"
     assert out["governance"]["holdout_used"] is False
-    assert out["summary"]["companies_covered"] >= 60
+    assert out["summary"]["companies_covered"] >= 110
     assert out["summary"]["sectors_covered"] >= 10
     assert len(out["cross_sector_studies"]) >= 2
     assert out_path.stat().st_size < 250 * 1024
@@ -55,7 +55,7 @@ def test_industries_http_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         assert r.status_code == 200
         body = r.json()
         assert body["contract"] == IR.CONTRACT
-        assert body["summary"]["companies_covered"] >= 60
+        assert body["summary"]["companies_covered"] >= 110
         assert len(body["sectors"]) >= 10
 
         r_sec = client.get(

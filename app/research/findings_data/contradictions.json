@@ -1,21 +1,21 @@
 {
  "contract": "alpha-engine-contradictions/v1",
- "generated_at": "2026-12-06T05:30:30+00:00",
+ "generated_at": "2026-12-06T06:59:36+00:00",
  "governance": {
   "holdout_used": false,
   "agent_holdout_access": "forbidden",
   "holdout_lock_from": "2026-05-28"
  },
  "summary": {
-  "total_contradictions": 6,
+  "total_contradictions": 7,
   "by_kind": {
    "methodological_disagreement": 2,
-   "horizon_divergence": 1,
+   "horizon_divergence": 2,
    "regime_divergence": 2,
    "subgroup_divergence": 1
   },
   "by_status": {
-   "regime_explained": 4,
+   "regime_explained": 5,
    "sample_limited": 1,
    "unresolved": 1
   }
@@ -158,26 +158,62 @@
    "side_a": {
     "record_id": "fundamental_study:cross_sector_operating_margin_dispersion",
     "claim": "Operating profitability differs systematically across all 11 GICS sectors in SEC EDGAR filings.",
-    "metric_summary": "Kruskal-Wallis H=21.8, n=56"
+    "metric_summary": "Kruskal-Wallis H=17.3, n=94"
    },
    "side_b": {
     "record_id": "fundamental_study:fund_high_vs_low_rev_yoy_post_21s_ret",
     "claim": "Fast YoY revenue growth fails to predict higher post-filing 21-session stock returns.",
-    "metric_summary": "21d diff -0.96% (p=0.42)"
+    "metric_summary": "21d diff -0.73% (p=0.43)"
    },
    "condition_explaining_difference": "Publicly filed financial statements explain long-run business economics and balance-sheet resilience, not unpriced short-term directional returns.",
    "related_tickers": [
     "AAPL",
     "MSFT",
     "WMT",
-    "JPM"
+    "JPM",
+    "TSLA",
+    "LMT"
    ],
    "related_sectors": [
     "Technology",
     "Consumer Staples",
-    "Financials"
+    "Financials",
+    "Health Care",
+    "Industrials"
+   ]
+  },
+  {
+   "contradiction_id": "contra_post_filing_vol_persists_while_direction_fades",
+   "title": "Post-filing volatility lingers into weeks 2-4 even when initial price direction stalls",
+   "kind": "horizon_divergence",
+   "status": "regime_explained",
+   "plain_explanation": "Large initial 5-session moves after SEC filings keep subsequent 3-week move magnitude wider than baseline, yet whether the first week went up or down does not reliably predict positive follow-through over weeks 2-4.",
+   "side_a": {
+    "record_id": "investigation:inv_post_filing_vol_decay_21s",
+    "claim": "Stocks with large first-week post-filing moves continue showing wider standardized dispersion over sessions 6-21.",
+    "metric_summary": "Dispersion spread +0.24 sigma (p=0.0109)"
+   },
+   "side_b": {
+    "record_id": "investigation:inv_post_filing_pead_vs_overreaction_21s",
+    "claim": "First-week post-filing direction alone does not produce reliable continuation drift over sessions 6-21.",
+    "metric_summary": "Direction spread -0.93% (p=0.485)"
+   },
+   "condition_explaining_difference": "Information arrival after major filings triggers sustained hedging and reallocation (raising range width) even after initial directional mispricing settles.",
+   "related_tickers": [
+    "NVDA",
+    "TSLA",
+    "AMZN",
+    "META",
+    "AMD",
+    "ISRG"
+   ],
+   "related_sectors": [
+    "Technology",
+    "Consumer Discretionary",
+    "Health Care",
+    "Communication Services"
    ]
   }
  ],
- "artifact_sha256": "08d38eb1044451cf8e2c9bb52d69a0306403426a9fef386aeb0a29ff7e8f1607"
+ "artifact_sha256": "acb73766a6b8baab4c79d290c2aa8d1b4481ddb14c4d780d9a59bbfd181f6756"
 }
