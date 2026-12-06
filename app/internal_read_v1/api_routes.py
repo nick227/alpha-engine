@@ -820,13 +820,23 @@ def api_research_horizons(
     entity: str | None = None,
 ) -> dict[str, Any]:
     """Multi-Horizon empirical scaling, range calibration, and distributional analysis
-    across daily (1s), weekly (5s), monthly (21s), and quarterly (63s) horizons."""
+    across daily (1s), weekly (5s), monthly (21s), quarterly (63s), semi-annual (126s),
+    and annual (252s) horizons."""
     from app.research.multi_horizon import load_multi_horizon
 
     try:
         return load_multi_horizon(horizon=horizon, asset_class=asset_class, entity=entity)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/research/refresh-status")
+def api_research_refresh_status() -> dict[str, Any]:
+    """Read-only status, watermarks, and SHA-256 inventory from incremental research refresh
+    (contract alpha-engine-refresh-status/v1)."""
+    from app.research.incremental_refresh import load_refresh_status
+
+    return load_refresh_status()
 
 
 @router.get("/research/fundamentals")

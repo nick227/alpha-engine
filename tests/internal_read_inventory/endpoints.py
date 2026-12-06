@@ -431,6 +431,7 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_commissioned_experiment_detail", "GET", "/api/research/experiments/requests/{request_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_discoveries", "GET", "/api/research/discoveries", "api_smoke", "minimal_empty", "allowed", "high"),
     EndpointSpec("api_research_horizons", "GET", "/api/research/horizons", "api_smoke", "minimal_empty", "allowed", "high"),
+    EndpointSpec("api_research_refresh_status", "GET", "/api/research/refresh-status", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_fundamentals", "GET", "/api/research/fundamentals", "api_smoke", "minimal_empty", "allowed", "high"),
     EndpointSpec("api_research_industries", "GET", "/api/research/industries", "api_smoke", "minimal_empty", "allowed", "high"),
     EndpointSpec("api_research_macro", "GET", "/api/research/macro", "api_smoke", "minimal_empty", "allowed", "high"),
