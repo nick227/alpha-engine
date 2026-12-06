@@ -1,0 +1,324 @@
+{
+ "contract": "alpha-engine-research-syntheses/v1",
+ "generated_at": "2026-12-06T05:30:30+00:00",
+ "governance": {
+  "holdout_used": false,
+  "agent_holdout_access": "forbidden",
+  "holdout_lock_from": "2026-05-28"
+ },
+ "summary": {
+  "total_syntheses": 6,
+  "topics": [
+   "Uncertainty & Volatility",
+   "Directional Signals",
+   "Corporate Fundamentals",
+   "Time Horizons",
+   "Macroeconomic Regimes",
+   "Open Questions & Conflicts"
+  ]
+ },
+ "syntheses": [
+  {
+   "synthesis_id": "syn_volatility_and_range_calibration",
+   "slug": "how-accurately-can-price-ranges-be-estimated",
+   "title": "How Accurately Can Daily and Weekly Price Ranges Be Estimated?",
+   "dek": "Volatility-scaled probability bands reliably bracket 80% of outcomes across daily and weekly windows, whereas complex ML range models repeatedly fail to beat simple volatility scaling on individual stocks.",
+   "topic": "Uncertainty & Volatility",
+   "published_at": "2026-12-06T05:30:30+00:00",
+   "confidence_label": "high_evidence",
+   "key_takeaways": [
+    "Across 18 pre-holdout years of market benchmarks, simple volatility-scaled 80% intervals hit 81.1% coverage daily and 79.6% monthly.",
+    "Volatility clusters strongly: when VIX rises above 25 or the volatility term structure inverts, subsequent 5-day and 21-day swings widen significantly.",
+    "Two heavyweight alternatives (zero-shot foundation forecasting and kNN conformal reweighting) degraded single-stock range quality out of sample and were formally closed."
+   ],
+   "narrative_sections": [
+    {
+     "heading": "What holds up consistently",
+     "body": "Expected volatility and base-rate dispersion remain Alpha Engine's most dependable measurable signals. Across 404 historical state cells, spread dispersion shifts across volatility and liquidity states even when average directional returns remain indistinguishable from zero."
+    },
+    {
+     "heading": "Why simpler models outperformed complex ones",
+     "body": "Walk-forward experiments in the lab ledger tested nearest-neighbor conformal bands and zero-shot foundation models against Alpha Engine's parametric range model. On individual stocks, company-specific earnings gaps made historical nearest-neighbor adjustments noisier than direct recent volatility scaling."
+    }
+   ],
+   "supporting_record_ids": [
+    "discovery:vol_spy_vix_gt25_vs_lt15_abs_y5",
+    "discovery:vol_term_inverted_vs_contango_abs_y5",
+    "base_rates:pit_v4_summary",
+    "range:pit_5s",
+    "range:pit_21s"
+   ],
+   "negative_result_ids": [
+    "closed:fm_zero_shot:closed",
+    "closed:knn_conformal:stock_closed"
+   ],
+   "contradicting_record_ids": [
+    "investigation:inv_knn_conformal_stock_vs_macro_divergence"
+   ],
+   "contradiction_ids": [
+    "contra_knn_conformal_macro_vs_stock"
+   ],
+   "limitations": [
+    "Calibrated 80% intervals still expect 1 in 5 realizations to land outside the band, particularly around unscheduled news.",
+    "Holdout periods after May 28, 2026 remain locked and excluded from historical testing."
+   ],
+   "open_questions": [
+    "Whether sector-pooled residual distributions improve weekly stock interval tails where ticker-specific neighbors fail."
+   ],
+   "evidence_summary": {
+    "supporting_count": 5,
+    "negative_count": 2,
+    "contradiction_count": 1
+   }
+  },
+  {
+   "synthesis_id": "syn_directional_signals_fail_oos",
+   "slug": "why-most-short-term-stock-signals-fail",
+   "title": "Why Most Short-Term Directional Stock Signals Fail Out of Sample",
+   "dek": "Zero of 16 classic pre-registered directional stock anomalies survived strict point-in-time testing on survivorship-free data once multiple-testing controls were applied.",
+   "topic": "Directional Signals",
+   "published_at": "2026-12-06T05:30:30+00:00",
+   "confidence_label": "high_evidence",
+   "key_takeaways": [
+    "All 16 classical signals\u2014including 1-day, 5-day, and 1-month reversals, momentum windows, and low-volatility factors\u2014failed Holm-Bonferroni significance testing.",
+    "Including delisted tickers and exact filing/availability timestamps removes look-ahead bias that makes textbook backtests appear profitable.",
+    "Alpha Engine publishes all rejected ideas alongside supported findings so AI analysts do not rediscover disproven patterns."
+   ],
+   "narrative_sections": [
+    {
+     "heading": "The survivorship & timing filter",
+     "body": "Many widely cited equity anomalies rely on surviving companies, overlapping return windows, or hindsight availability dates. Under survivorship-free pit_v4 panels with Newey-West standard errors and Holm-Bonferroni correction, short-term directional return predictability disappears."
+    },
+    {
+     "heading": "What agents should do instead",
+     "body": "Rather than issuing overconfident directional calls, quantitative researchers should frame stock views using calibrated price ranges, industry peer fundamentals, and documented risk regimes."
+    }
+   ],
+   "supporting_record_ids": [],
+   "negative_result_ids": [
+    "pit:H01",
+    "pit:H02",
+    "pit:H03",
+    "pit:H04",
+    "pit:H05",
+    "pit:H06"
+   ],
+   "contradicting_record_ids": [],
+   "contradiction_ids": [],
+   "limitations": [
+    "Tested on liquid U.S. equities within the survivorship-free pit_v4 horizon; ultra-long multi-decade factor premia remain outside this dataset's window."
+   ],
+   "open_questions": [
+    "Expanding survivorship-free single-stock history beyond 5 years to evaluate slower quarterly and annual value signals."
+   ],
+   "evidence_summary": {
+    "supporting_count": 0,
+    "negative_count": 6,
+    "contradiction_count": 0
+   }
+  },
+  {
+   "synthesis_id": "syn_fundamentals_and_sector_context",
+   "slug": "what-sec-filings-tell-us-across-sectors",
+   "title": "What SEC Financial Statements Actually Tell Us Across Sectors",
+   "dek": "Across 75 major U.S. companies in 11 sectors, GAAP filings sharply distinguish business profitability and leverage\u2014but neither raw nor sector-relative revenue growth predicts 21-day post-filing stock returns.",
+   "topic": "Corporate Fundamentals",
+   "published_at": "2026-12-06T05:30:30+00:00",
+   "confidence_label": "moderate_evidence",
+   "key_takeaways": [
+    "Alpha Engine tracks 1,478 point-in-time SEC 10-Q and 10-K filings indexed strictly by the date the SEC made them public.",
+    "Operating margins, cash-flow generation, and debt-to-equity vary systematically across all 11 sectors, making cross-sector comparisons unreliable without peer context.",
+    "Neither fast YoY revenue growth nor sector-relative growth leadership generated statistically significant 21-day excess returns after filings."
+   ],
+   "narrative_sections": [
+    {
+     "heading": "Peer context matters more than raw cutoffs",
+     "body": "A 15% operating margin in consumer staples reflects strong pricing power, whereas the same figure in software may lag sector medians. Industry benchmarking separates structural business economics from cyclical noise."
+    },
+    {
+     "heading": "Business strength is not short-term alpha",
+     "body": "Follow-up investigation of top-tertile sector growers vs bottom-tertile peers confirmed that the market generally digests public filing growth rapidly by or before the filing date."
+    }
+   ],
+   "supporting_record_ids": [
+    "fundamental_study:cross_sector_operating_margin_dispersion",
+    "fundamental_study:cross_sector_revenue_yoy_pct_dispersion",
+    "fundamental_study:cross_sector_debt_to_equity_dispersion"
+   ],
+   "negative_result_ids": [
+    "fundamental_study:fund_high_vs_low_rev_yoy_post_21s_ret",
+    "fundamental_study:fund_high_vs_low_rev_yoy_post_5s_z",
+    "investigation:inv_sector_relative_growth_post_21s"
+   ],
+   "contradicting_record_ids": [
+    "fundamental_study:cross_sector_operating_margin_dispersion"
+   ],
+   "contradiction_ids": [
+    "contra_cross_sector_margins_vs_post_filing_returns"
+   ],
+   "limitations": [
+    "SEC XBRL companyfacts capture audited/filed GAAP statements rather than analyst consensus revisions or non-GAAP management adjustments."
+   ],
+   "open_questions": [
+    "Whether balance-sheet cash buffers cushion drawdowns when high-yield credit spreads widen above historical stress thresholds."
+   ],
+   "evidence_summary": {
+    "supporting_count": 3,
+    "negative_count": 3,
+    "contradiction_count": 1
+   }
+  },
+  {
+   "synthesis_id": "syn_time_horizon_scaling",
+   "slug": "how-risk-and-return-shift-from-one-day-to-one-year",
+   "title": "How Risk and Return Shift From One Day to One Year",
+   "dek": "Across 18 pre-holdout years, broad equity indexes go from ~53% positive days to ~78% positive years, while long-horizon range coverage softens slightly as sample counts shrink.",
+   "topic": "Time Horizons",
+   "published_at": "2026-12-06T05:30:30+00:00",
+   "confidence_label": "moderate_evidence",
+   "key_takeaways": [
+    "Long-horizon equity indexes mean-revert below textbook square-root scaling at 1-6 month windows, whereas annual 80% interval hit rates ease toward 70% with smaller episode counts.",
+    "Commodities hover near 50% annual positive odds, and major currencies display prolonged multi-quarter trending variance.",
+    "Because survivorship-free individual stock panels hold fewer than 10 non-overlapping quarters or years, Alpha Engine refuses to extrapolate annual single-stock claims."
+   ],
+   "narrative_sections": [
+    {
+     "heading": "Horizon changes the odds\u2014not just the width",
+     "body": "Extending observation windows from daily to annual dramatically raises the base frequency of positive equity returns due to compounding drift, even as commodities and exchange rates behave differently."
+    },
+    {
+     "heading": "Why sample count caps single-stock annual claims",
+     "body": "Having thousands of stocks on the same calendar year does not create thousands of independent annual experiments because stocks share market risk. Counting non-overlapping time blocks protects against false certainty."
+    }
+   ],
+   "supporting_record_ids": [
+    "horizon_study:1s",
+    "horizon_study:5s",
+    "horizon_study:21s",
+    "horizon_study:63s",
+    "horizon_study:126s",
+    "horizon_study:252s",
+    "investigation:inv_long_horizon_asset_class_scaling"
+   ],
+   "negative_result_ids": [],
+   "contradicting_record_ids": [
+    "open_question:pit_horizon_252s_sample"
+   ],
+   "contradiction_ids": [
+    "contra_long_horizon_equities_vs_fx",
+    "contra_annual_validation_macro_vs_stocks"
+   ],
+   "limitations": [
+    "18 pre-holdout years yield ~15\u201317 independent annual observations per index, giving wide uncertainty on rare tail events."
+   ],
+   "open_questions": [
+    "Can multi-horizon range models adapt width when starting from inverted yield curves vs steep curves?"
+   ],
+   "evidence_summary": {
+    "supporting_count": 7,
+    "negative_count": 0,
+    "contradiction_count": 2
+   }
+  },
+  {
+   "synthesis_id": "syn_macro_regimes_and_cross_asset",
+   "slug": "how-rates-inflation-and-credit-shift-markets",
+   "title": "How Interest Rates, Inflation, and Credit Spreads Shift Market Behavior",
+   "dek": "Across 52 formal macroeconomic regime tests, volatility regimes and policy cycles reliably reshape asset correlations and commodity dispersion, while most equity sector return spreads remain inconclusive.",
+   "topic": "Macroeconomic Regimes",
+   "published_at": "2026-12-06T05:30:30+00:00",
+   "confidence_label": "moderate_evidence",
+   "key_takeaways": [
+    "First-known ALFRED publication timestamps ensure macro tests never look ahead to later government GDP, payroll, or CPI revisions.",
+    "During high-VIX market regimes, stock sectors co-move far more tightly while the U.S. dollar diversifies in the opposite direction.",
+    "Monetary tightening vs easing strongly differentiates WTI crude oil quarterly returns, whereas most individual equity sector contrasts stay tentative after family-wide correction."
+   ],
+   "narrative_sections": [
+    {
+     "heading": "First-known data changes historical conclusions",
+     "body": "Using revised government statistics creates hidden foresight bias. Indexing every macro indicator strictly by ALFRED available_at reveals what investors actually saw in real time."
+    },
+    {
+     "heading": "Volatility and correlation move first; return forecasts lag",
+     "body": "Consistent with Alpha Engine's broader laboratory findings, macroeconomic regimes reliably alter cross-asset correlations and swing sizes more dependably than average return direction."
+    }
+   ],
+   "supporting_record_ids": [
+    "discovery:xa_corr_shift_spy_xlu_vix25_vs_15",
+    "discovery:xa_corr_shift_spy_fx_dollar_vix25_vs_15",
+    "macro_study:macro_monetary_policy_cmd_wti_63s_hiking_vs_cutting"
+   ],
+   "negative_result_ids": [
+    "macro_study:macro_monetary_policy_qqq_63s_hiking_vs_cutting",
+    "macro_study:macro_monetary_policy_iwm_63s_hiking_vs_cutting"
+   ],
+   "contradicting_record_ids": [],
+   "contradiction_ids": [
+    "contra_high_vix_sectors_vs_dollar",
+    "contra_rate_cycles_commodities_vs_tech"
+   ],
+   "limitations": [
+    "Only a small number of full Fed hiking/cutting or recession cycles occurred in the 2005\u20132023 pre-holdout macro window."
+   ],
+   "open_questions": [
+    "Re-evaluating tentative wide-credit-spread effects in financials and credit-sensitive equities as new independent regimes accumulate."
+   ],
+   "evidence_summary": {
+    "supporting_count": 3,
+    "negative_count": 2,
+    "contradiction_count": 2
+   }
+  },
+  {
+   "synthesis_id": "syn_where_evidence_disagrees",
+   "slug": "where-our-evidence-disagrees",
+   "title": "Where Our Evidence Disagrees \u2014 Open Scientific Questions",
+   "dek": "Cataloging 6 documented contradictions and active methodological boundaries where results flip by asset class, sample depth, or macro regime.",
+   "topic": "Open Questions & Conflicts",
+   "published_at": "2026-12-06T05:30:30+00:00",
+   "confidence_label": "mixed_evidence",
+   "key_takeaways": [
+    "Calibration techniques that improve 18-year macro/ETF intervals fail on individual stocks because of idiosyncratic jumps and shorter history.",
+    "Stock indexes mean-revert at multi-quarter horizons while currency pairs keep trending.",
+    "Every unresolved tentative discovery and sample-limited horizon stays visibly tracked in the open-questions queue rather than hidden."
+   ],
+   "narrative_sections": [
+    {
+     "heading": "Why highlighting contradictions strengthens research",
+     "body": "A single headline statistic can hide fragile assumptions. Explicitly pairing conflicting results forces both human readers and AI analysts to inspect which regime or sample constraint drove the result."
+    }
+   ],
+   "supporting_record_ids": [
+    "investigation:inv_knn_conformal_stock_vs_macro_divergence",
+    "investigation:inv_post_filing_vol_decay_21s"
+   ],
+   "negative_result_ids": [
+    "closed:knn_conformal:stock_closed"
+   ],
+   "contradicting_record_ids": [
+    "discovery:xa_corr_shift_spy_fx_dollar_vix25_vs_15",
+    "macro_study:macro_monetary_policy_qqq_63s_hiking_vs_cutting"
+   ],
+   "contradiction_ids": [
+    "contra_knn_conformal_macro_vs_stock",
+    "contra_long_horizon_equities_vs_fx",
+    "contra_annual_validation_macro_vs_stocks",
+    "contra_high_vix_sectors_vs_dollar",
+    "contra_rate_cycles_commodities_vs_tech",
+    "contra_company_quality_vs_short_drift"
+   ],
+   "limitations": [
+    "Resolving sample-limited questions requires real calendar time and broader survivorship-free archives rather than statistical re-weighting."
+   ],
+   "open_questions": [
+    "Do sector-level earnings surprise patterns add incremental information beyond historical volatility once multi-year coverage matures?"
+   ],
+   "evidence_summary": {
+    "supporting_count": 2,
+    "negative_count": 1,
+    "contradiction_count": 6
+   }
+  }
+ ],
+ "artifact_sha256": "f6f116636b23bd4dcb0f40a06060d52ac676fea02a6fcafcc011ba0010a77f4f"
+}

@@ -15,19 +15,22 @@ from typing import Any
 
 from app.internal_read_v1.research_console.common import table_present
 from app.research import base_rates as BR
+from app.research import contradictions as CT
 from app.research import discovery_engine as DE
 from app.research import findings as FI
 from app.research import fundamentals as FN
 from app.research import industry_research as IR
+from app.research import investigations as INV
 from app.research import knowledge_registry as KR
 from app.research import lab_rules as LR
 from app.research import macro_intelligence as MI
 from app.research import multi_horizon as MH
+from app.research import syntheses as SYN
 from app.research_publication.contract import canonical, sha256_hex
 
 CONTRACT = "alpha-engine-scientific-knowledge-graph/v1"
-NODE_TYPES = ("dataset", "hypothesis", "experiment", "finding", "discovery", "open_question")
-EDGE_TYPES = ("uses_dataset", "tested_by", "supports", "contradicts", "inconclusive_on", "extends", "motivates")
+NODE_TYPES = ("dataset", "hypothesis", "experiment", "finding", "discovery", "open_question", "synthesis")
+EDGE_TYPES = ("uses_dataset", "tested_by", "supports", "contradicts", "inconclusive_on", "extends", "motivates", "follows_up", "synthesizes")
 
 
 def _add_node(nodes: dict[str, dict[str, Any]], node_id: str, **attrs: Any) -> None:
@@ -356,6 +359,95 @@ def build_knowledge_graph(
         )
         _add_edge(edges, edge_keys, m_node, "dataset:alfred_macro_vintages", "uses_dataset")
         _add_edge(edges, edge_keys, m_node, "dataset:sandbox_v1", "uses_dataset")
+
+    def _resolve_graph_ref(rec_id: str) -> str | None:
+        cands = [rec_id]
+        if rec_id.startswith("pit:"):
+            tail = rec_id.split(":", 1)[1]
+            cands.extend([f"finding:{tail}", f"hypothesis:{tail}"])
+        elif rec_id.startswith("closed:"):
+            cands.append(f"finding:closed:{rec_id.split(':', 1)[1]}")
+        elif rec_id.startswith("lab:"):
+            cands.append(f"experiment:lab:{rec_id.split(':', 1)[1]}")
+        elif rec_id.startswith("horizon_study:"):
+            cands.append(f"finding:horizon:{rec_id.split(':', 1)[1]}")
+        elif rec_id.startswith("fundamental_study:"):
+            cands.append(f"finding:fundamental:{rec_id.split(':', 1)[1]}")
+        elif rec_id.startswith("macro_study:"):
+            cands.append(f"finding:macro:{rec_id.split(':', 1)[1]}")
+        elif rec_id == "base_rates:pit_v4_summary":
+            cands.append("finding:base_rates_dispersion")
+        return next((c for c in cands if c in nodes), None)
+
+    # 9. MR E3 Connected Investigations, Contradictions & Research Syntheses
+    inv_data = INV.load_investigations()
+    for item in inv_data.get("investigations") or []:
+        iid = str(item["investigation_id"])
+        i_node = f"investigation:{iid}"
+        _add_node(
+            nodes,
+            i_node,
+            node_type="experiment",
+            label=str(item.get("title") or iid)[:160],
+            family=str(item.get("dataset") or "investigation"),
+            status=str(item.get("verdict") or "not_supported"),
+            metrics=item.get("metrics") or {},
+            source_ref=f"alpha-engine:investigation:{iid}",
+        )
+        ds_id = "dataset:sandbox_v1" if item.get("dataset") == "sandbox_v1" else (
+            "dataset:sec_edgar_xbrl" if item.get("dataset") == "sec_edgar_xbrl" else "dataset:pit_v4"
+        )
+        _add_edge(edges, edge_keys, i_node, ds_id, "uses_dataset")
+        rel = str(item.get("relation_type") or "follows_up")
+        etype = "follows_up" if rel == "follows_up" else ("contradicts" if rel == "challenges" else "extends")
+        for orig in item.get("origin_record_ids") or []:
+            tgt = _resolve_graph_ref(str(orig))
+            if tgt:
+                _add_edge(edges, edge_keys, i_node, tgt, etype)
+
+    contra_data = CT.load_contradictions()
+    for c in contra_data.get("contradictions") or []:
+        cid = str(c["contradiction_id"])
+        c_node = f"contradiction:{cid}"
+        _add_node(
+            nodes,
+            c_node,
+            node_type="finding",
+            label=str(c.get("title") or cid)[:160],
+            family=str(c.get("kind") or "contradiction"),
+            status=str(c.get("status") or "unresolved"),
+            source_ref=f"alpha-engine:contradiction:{cid}",
+        )
+        a_ref = _resolve_graph_ref(str((c.get("side_a") or {}).get("record_id") or ""))
+        b_ref = _resolve_graph_ref(str((c.get("side_b") or {}).get("record_id") or ""))
+        if a_ref:
+            _add_edge(edges, edge_keys, c_node, a_ref, "contradicts")
+        if b_ref:
+            _add_edge(edges, edge_keys, c_node, b_ref, "contradicts")
+        if a_ref and b_ref:
+            _add_edge(edges, edge_keys, a_ref, b_ref, "contradicts")
+
+    syn_data = SYN.load_syntheses()
+    for s in syn_data.get("syntheses") or []:
+        sid = str(s["synthesis_id"])
+        s_node = f"synthesis:{sid}"
+        _add_node(
+            nodes,
+            s_node,
+            node_type="synthesis",
+            label=str(s.get("title") or sid)[:160],
+            family=str(s.get("topic") or "synthesis"),
+            status="supported" if s.get("confidence_label") == "high_evidence" else "experimental",
+            source_ref=f"alpha-engine:synthesis:{sid}",
+        )
+        for rid in (s.get("supporting_record_ids") or []) + (s.get("negative_result_ids") or []) + (s.get("contradicting_record_ids") or []):
+            tgt = _resolve_graph_ref(str(rid))
+            if tgt:
+                _add_edge(edges, edge_keys, s_node, tgt, "synthesizes")
+        for cid in s.get("contradiction_ids") or []:
+            c_ref = f"contradiction:{cid}"
+            if c_ref in nodes:
+                _add_edge(edges, edge_keys, s_node, c_ref, "synthesizes")
 
     # Referential integrity guard over full graph before slicing/filtering
     valid_edges = [e for e in edges if e["source"] in nodes and e["target"] in nodes]

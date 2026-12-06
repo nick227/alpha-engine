@@ -438,6 +438,9 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_research_library", "GET", "/api/research/library", "api_smoke", "minimal_empty", "allowed", "high"),
     EndpointSpec("api_research_record_detail", "GET", "/api/research/records/{record_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_evaluation", "GET", "/api/research/evaluation", "api_smoke", "minimal_empty", "allowed", "high"),
+    EndpointSpec("api_research_contradictions", "GET", "/api/research/contradictions", "api_smoke", "minimal_empty", "allowed", "high"),
+    EndpointSpec("api_research_syntheses", "GET", "/api/research/syntheses", "api_smoke", "minimal_empty", "allowed", "high"),
+    EndpointSpec("api_research_synthesis_detail", "GET", "/api/research/syntheses/{synthesis_id}", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_graph", "GET", "/api/research/graph", "api_smoke", "minimal_empty", "allowed", "high"),
     EndpointSpec("api_research_analogs", "GET", "/api/research/analogs", "api_smoke", "minimal_empty", "allowed", "high"),
     # POST routes (registered so the inventory covers every method; smoke lanes exercise GET only)
