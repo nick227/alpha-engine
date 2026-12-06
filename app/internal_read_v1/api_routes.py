@@ -729,7 +729,14 @@ async def _verify_worker(request: Request) -> tuple[str, bytes]:
     body = b"".join(chunks)
 
     path_qs = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-    ok, reason, key_id = verify_request(request.method, path_qs, {k.lower(): v for k, v in request.headers.items()}, body)
+    is_mutating = request.method.upper() in ("POST", "PUT", "DELETE", "PATCH")
+    ok, reason, key_id = verify_request(
+        request.method,
+        path_qs,
+        {k.lower(): v for k, v in request.headers.items()},
+        body,
+        reject_replay=is_mutating,
+    )
     if not ok:
         raise HTTPException(status_code=401, detail={"error": "unauthorized", "reason": reason})
     return str(key_id), body

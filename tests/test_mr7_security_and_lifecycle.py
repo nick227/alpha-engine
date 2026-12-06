@@ -45,3 +45,37 @@ def test_worker_verify_rejects_oversized_body(monkeypatch):
         content=oversized,
     )
     assert resp.status_code == 413
+
+
+def test_signed_mutating_request_rejects_replay(monkeypatch):
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from app.research_publication.contract import sign_request, verify_request
+
+    priv = Ed25519PrivateKey.generate()
+    pub_b64 = base64.b64encode(priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode("ascii")
+    monkeypatch.setenv("ALPHA_PUBLISHER_KEYS", f'{{"k1": "{pub_b64}"}}')
+
+    body = b'{"test": true}'
+    headers = sign_request(priv, "k1", "POST", "/api/research/experiments/worker/claim", body)
+    ok1, reason1, _ = verify_request("POST", "/api/research/experiments/worker/claim", headers, body, reject_replay=True)
+    ok2, reason2, _ = verify_request("POST", "/api/research/experiments/worker/claim", headers, body, reject_replay=True)
+    assert (ok1, reason1) == (True, "ok")
+    assert (ok2, reason2) == (False, "replay_detected")
+
+
+def test_findings_load_reloads_when_file_updates(tmp_path, monkeypatch):
+    import os
+    from app.research import findings
+
+    target = tmp_path / "findings.json"
+    target.write_text('{"v": 1}', encoding="utf-8")
+    monkeypatch.setattr(findings, "FILE", target)
+    findings.load.cache_clear()
+    assert findings.load() == {"v": 1}
+
+    target.write_text('{"v": 2}', encoding="utf-8")
+    st = target.stat()
+    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert findings.load() == {"v": 2}
