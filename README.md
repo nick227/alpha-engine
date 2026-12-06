@@ -11,6 +11,19 @@ This README is for admins and developers who maintain or extend the server.
 - Internal read API (`FastAPI`) with market data, recommendations, explainability, and operational health endpoints.
 - Primary persistence in `data/alpha.db` (configurable via `ALPHA_DB_PATH`).
 
+## Scientific Research Laboratory (Primary Reference)
+
+Alongside the daily prediction/ranking pipeline below, Alpha Engine operates as the quantitative scientific laboratory behind TradeLoom's autonomous analysts and the public `/alpha-engine` portal.
+
+- **Canonical Handbook:** [`docs/research/ALPHA_ENGINE_HANDBOOK.md`](docs/research/ALPHA_ENGINE_HANDBOOK.md) — Complete reference covering modules (`app/research/`), local warehouse (`~/alpha-research/warehouse/`) vs. packaged `findings_data/`, commissioned worker cron (`scripts/linux/run_commissioned_lab_worker.sh`), holdout governance (`LOCK_FROM = 2026-05-28`), supported/null findings, contradictions, syntheses, stateless grading (`POST /api/research/grade-checks`), and reproduction commands.
+- **API & Worker Contracts:** [`docs/contracts/`](docs/contracts/)
+- **Quick Health & Verification:**
+  ```bash
+  .venv/bin/python -m app.research.publish_registry verify
+  .venv/bin/python -m app.research.incremental_refresh run --skip-network --dry-run
+  .venv/bin/pytest -q
+  ```
+
 ## Core Runtime Surfaces
 
 - Internal read API app: `app/internal_read_v1/app.py`
@@ -58,6 +71,7 @@ Key endpoint families:
 - **Strategy/Model**: `/api/strategies/catalog`, `/api/strategies/{strategy_id}/stability`, `/api/strategies/{strategy_id}/performance`
 - **Experiments/Meta-Ranker**: `/api/experiments/leaderboard`, `/api/experiments/trends`, `/api/experiments/summary`, `/api/experiments/meta-ranker/latest`, `/api/experiments/meta-ranker/intents/latest`, `/api/experiments/meta-ranker/intents/replay`, `/api/experiments/meta-ranker/promotion-readiness`, `/api/experiments/meta-ranker/alt-data/coverage`, `/api/experiments/meta-ranker/strategy-queue-share`
 - **Consensus/Attribution/Accuracy**: `/api/consensus/signals`, `/api/ticker/{symbol}/attribution`, `/api/ticker/{symbol}/accuracy`
+- **Scientific Research Laboratory**: `/api/research/knowledge`, `/api/research/library`, `/api/research/records/{record_id}`, `/api/research/syntheses`, `/api/research/contradictions`, `/api/research/discoveries`, `/api/research/analogs`, `/api/research/horizons`, `/api/research/fundamentals`, `/api/research/industries`, `/api/research/stocks/{ticker}/dossier`, `/api/research/macro`, `/api/research/graph`, `/api/research/evaluation`, `POST /api/research/grade-checks`, `/api/research/experiments/*`, `/api/research/publications/*`, `/api/market/research-context` (documented in [`docs/research/ALPHA_ENGINE_HANDBOOK.md`](docs/research/ALPHA_ENGINE_HANDBOOK.md))
 - **Ops/Freshness**: `/api/system/heartbeat`, `/api/system/data-health`, `/api/predictions/runs/latest`, `/api/predictions/{prediction_id}/context`, `/api/engine/calendar`
 - **Ranking Explainability**: `/ranking/top`, `/ranking/movers`, `/ticker/{symbol}/why`, `/ticker/{symbol}/performance`
 
