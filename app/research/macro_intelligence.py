@@ -34,6 +34,11 @@ from app.research_publication.contract import canonical, sha256_hex
 CONTRACT = "alpha-engine-macro-intelligence/v1"
 STORE = Path(__file__).resolve().parent / "findings_data"
 MACRO_FILE = STORE / "macro_intelligence.json"
+MACRO_GRADING_FILE = STORE / "macro_grading_series.json"
+GRADING_ALFRED_SERIES = (
+    "FEDFUNDS", "DGS2", "DGS10", "T10Y2Y", "DFII10", "T5YIE",
+    "BAMLH0A0HYM2", "BAMLC0A0CM", "BAA10Y", "ICSA", "UNRATE", "VIXCLS", "M2SL",
+)
 
 MACRO_ASSETS = ("SPY", "QQQ", "IWM", "XLF", "XLK", "XLE", "XLU", "CMD_WTI", "FX_DOLLAR")
 HORIZONS = (21, 63)
@@ -401,6 +406,67 @@ def load_macro_intelligence(
         "regime_contrasts": contrasts,
         "factor_sensitivities": sens,
     }
+
+
+def build_macro_grading_series(
+    *,
+    obs_db: Path = OBS.DB,
+    out_path: Path = MACRO_GRADING_FILE,
+    max_per_series: int = 180,
+) -> dict[str, Any]:
+    """Export compact recent ALFRED first-known release series (<80 KB) for deterministic grading."""
+    if not obs_db.exists():
+        raise FileNotFoundError(f"observations db not found: {obs_db}")
+    series_map: dict[str, list[list[Any]]] = {}
+    with sqlite3.connect(f"file:{obs_db.resolve()}?mode=ro", uri=True, timeout=30) as conn:
+        for s in GRADING_ALFRED_SERIES:
+            rows = conn.execute(
+                "SELECT applies_at, MIN(available_at) AS first_avail, value "
+                "FROM observations "
+                "WHERE series = ? AND entity = '' AND value IS NOT NULL "
+                "GROUP BY applies_at "
+                "ORDER BY first_avail DESC, applies_at DESC "
+                "LIMIT ?",
+                (s, max_per_series),
+            ).fetchall()
+            chronological = sorted(
+                ([str(r[1])[:10], str(r[0])[:10], round(float(r[2]), 4)] for r in rows),
+                key=lambda x: (x[0], x[1]),
+            )
+            series_map[s] = chronological
+
+    payload = {
+        "contract": "alpha-engine-macro-grading-series/v1",
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "governance": {
+            "point_in_time_key": "alfred_available_at",
+            "holdout_used": False,
+            "agent_holdout_access": "forbidden",
+            "holdout_lock_from": LR.LOCK_FROM,
+        },
+        "series": series_map,
+    }
+    payload["artifact_sha256"] = sha256_hex(canonical(series_map))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    _cached_macro_grading.cache_clear()
+    return payload
+
+
+@lru_cache(maxsize=1)
+def _cached_macro_grading(path_str: str) -> dict[str, Any] | None:
+    p = Path(path_str)
+    if not p.exists():
+        return None
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def load_macro_grading_series(series: str, *, path: Path | None = None) -> list[dict[str, Any]]:
+    doc = _cached_macro_grading(str(path or MACRO_GRADING_FILE))
+    if not doc:
+        return []
+    raw = (doc.get("series") or {}).get(series.upper()) or []
+    return [{"available_at": r[0], "applies_at": r[1], "value": float(r[2])} for r in raw]
 
 
 def main(argv: list[str] | None = None) -> int:

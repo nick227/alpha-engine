@@ -136,7 +136,7 @@ def test_evaluation_endpoint_contract_and_no_nan(lab_client: TestClient) -> None
     assert body["summary"]["directional_hypotheses_tested"] == 16
     assert body["summary"]["directional_hypotheses_supported"] == 0
     assert body["summary"]["base_rate_cells"] == 404
-    assert len(body["check_grading_rubric"]) == 6
+    assert len(body["check_grading_rubric"]) == 7
     assert "close_within_range" in body["grading_contract"]["supported_metrics"]
 
 
