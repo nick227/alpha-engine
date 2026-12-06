@@ -821,8 +821,10 @@ class _InternalKeyMiddleware(BaseHTTPMiddleware):
                 status_code=503,
                 content={"error": f"Set {_ENV_KEY} (or {_ENV_INSECURE}=1 for local dev only)"},
             )
-        incoming = request.headers.get("x-internal-key") or request.headers.get("X-Internal-Key")
-        if incoming != key:
+        import hmac
+
+        incoming = request.headers.get("x-internal-key") or request.headers.get("X-Internal-Key") or ""
+        if not hmac.compare_digest(incoming, key):
             return JSONResponse(status_code=401, content={"error": "unauthorized"})
         return await call_next(request)
 

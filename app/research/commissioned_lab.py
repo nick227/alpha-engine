@@ -680,10 +680,16 @@ def publish_result(
         vs_baseline = payload.get("vs_baseline") if isinstance(payload.get("vs_baseline"), dict) else {}
         verdict = _derive_verdict(status, stage, vs_baseline)
 
+        try:
+            folds = int(payload.get("folds") or 0)
+        except (TypeError, ValueError) as exc:
+            conn.rollback()
+            raise CommissionedLabError("invalid_folds: folds must be an integer") from exc
+
         summary_record = {
             "status": status,
             "verdict": verdict,
-            "folds": int(payload.get("folds") or 0),
+            "folds": folds,
             "sample": payload.get("sample") or {},
             "metrics": payload.get("metrics") or {},
             "baseline": payload.get("baseline") or {},
