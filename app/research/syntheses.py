@@ -182,18 +182,65 @@ def build_syntheses(
                 "fundamental_study:fund_high_vs_low_rev_yoy_post_21s_ret",
                 "fundamental_study:fund_high_vs_low_rev_yoy_post_5s_z",
                 "investigation:inv_sector_relative_growth_post_21s",
+                "investigation:inv_operating_margin_expansion_vs_drift_21s",
             ],
             "contradicting_record_ids": [
                 "fundamental_study:cross_sector_operating_margin_dispersion",
             ],
             "contradiction_ids": [
-                "contra_cross_sector_margins_vs_post_filing_returns",
+                "contra_company_quality_vs_short_drift",
             ],
             "limitations": [
                 "SEC XBRL companyfacts capture audited/filed GAAP statements rather than analyst consensus revisions or non-GAAP management adjustments.",
             ],
             "open_questions": [
-                "Whether balance-sheet cash buffers cushion drawdowns when high-yield credit spreads widen above historical stress thresholds."
+                "Combine point-in-time consensus revision tracking with balance-sheet cash buffers as multi-cycle archives accumulate."
+            ],
+        },
+        {
+            "synthesis_id": "syn_post_filing_market_reactions",
+            "slug": "how-stocks-behave-after-sec-filings",
+            "title": "How Stocks Behave After SEC Filings: Volatility, Drift, and Balance-Sheet Resilience",
+            "dek": f"Across {n_comp} tracked S&P 500 corporations, big post-filing moves keep uncertainty wider for weeks, while first-week return direction, margin shifts, and cash buffers rarely produce reliable short-term drift.",
+            "topic": "Corporate Filings & Reactions",
+            "published_at": pub_at,
+            "confidence_label": "moderate_evidence",
+            "key_takeaways": [
+                "Stocks that swing sharply in the first 5 sessions after a 10-Q or 10-K filing continue showing wider range dispersion during weeks 2-4.",
+                "Neither initial positive vs negative post-filing price direction nor 100 bps YoY margin improvement predicted reliable 21-session excess drift.",
+                "Checking balance-sheet leverage and cash buffers during flat yield curves and wide credit spreads sets clearer expectations than chasing post-filing momentum.",
+            ],
+            "narrative_sections": [
+                {
+                    "heading": "Volatility lingers even after initial direction settles",
+                    "body": "Follow-up testing across the expanded SEC EDGAR panel shows that post-filing swing size carries over across multiple weeks, meaning calibrated probability bands should remain wider while initial direction fades toward zero expected drift.",
+                },
+                {
+                    "heading": "Why filing dates anchor point-in-time honesty",
+                    "body": "Every comparison indexes financial ratios on the public SEC filing date rather than quarter-end, preventing hindsight restatement bias across 11 sectors.",
+                },
+            ],
+            "supporting_record_ids": [
+                "investigation:inv_post_filing_vol_decay_21s",
+                "investigation:inv_balance_sheet_leverage_yield_curve",
+                "investigation:inv_cash_buffer_wide_credit_spreads",
+            ],
+            "negative_result_ids": [
+                "investigation:inv_post_filing_pead_vs_overreaction_21s",
+                "investigation:inv_operating_margin_expansion_vs_drift_21s",
+            ],
+            "contradicting_record_ids": [
+                "contradiction:contra_post_filing_vol_persists_while_direction_fades",
+            ],
+            "contradiction_ids": [
+                "contra_post_filing_vol_persists_while_direction_fades",
+                "contra_company_quality_vs_short_drift",
+            ],
+            "limitations": [
+                "Preliminary earnings releases often precede formal 10-Q/10-K SEC XBRL filings by several sessions, compressing initial SEC-date drift.",
+            ],
+            "open_questions": [
+                "Compare formal 10-Q filing dates against preliminary earnings announcement timestamps once clean earnings-release stamps are backfilled."
             ],
         },
         {
@@ -223,6 +270,7 @@ def build_syntheses(
                 "horizon_study:1s", "horizon_study:5s", "horizon_study:21s",
                 "horizon_study:63s", "horizon_study:126s", "horizon_study:252s",
                 "investigation:inv_long_horizon_asset_class_scaling",
+                "investigation:inv_yield_curve_multi_horizon_range_coverage",
             ],
             "negative_result_ids": [],
             "contradicting_record_ids": [
@@ -323,14 +371,60 @@ def build_syntheses(
         },
     ]
 
-    valid_ids = {f["id"] for f in reg.get("findings") or []}
-    valid_ids |= {f"investigation:{x['investigation_id']}" for x in (inv.get("investigations") or [])}
-    valid_ids |= {f"contradiction:{c['contradiction_id']}" for c in (contra.get("contradictions") or [])}
+    meta_by_id: dict[str, dict[str, str]] = {}
+    for f in reg.get("findings") or []:
+        meta_by_id[str(f["id"])] = {
+            "title": str(f.get("title") or f["id"]),
+            "status": str(f.get("status") or "experimental"),
+            "category": str(f.get("category") or "finding"),
+        }
+    for x in inv.get("investigations") or []:
+        iid = f"investigation:{x['investigation_id']}"
+        meta_by_id[iid] = {
+            "title": str(x.get("title") or iid),
+            "status": str(x.get("verdict") or "mixed"),
+            "category": "connected_investigation",
+        }
+    for c in contra.get("contradictions") or []:
+        cid = f"contradiction:{c['contradiction_id']}"
+        meta_by_id[cid] = {
+            "title": str(c.get("title") or cid),
+            "status": str(c.get("status") or "unresolved"),
+            "category": "contradiction",
+        }
+
+    valid_ids = set(meta_by_id.keys())
+    valid_contra_ids = {c["contradiction_id"] for c in (contra.get("contradictions") or [])}
 
     for syn in syntheses:
         syn["supporting_record_ids"] = [r for r in syn["supporting_record_ids"] if r in valid_ids]
         syn["negative_result_ids"] = [r for r in syn["negative_result_ids"] if r in valid_ids]
         syn["contradicting_record_ids"] = [r for r in syn["contradicting_record_ids"] if r in valid_ids]
+        syn["contradiction_ids"] = [cid for cid in (syn.get("contradiction_ids") or []) if cid in valid_contra_ids]
+
+        cited_studies: list[dict[str, str]] = []
+        seen_cited: set[str] = set()
+        for role, id_list in (
+            ("supporting", syn["supporting_record_ids"]),
+            ("negative", syn["negative_result_ids"]),
+            ("contradiction", [
+                *syn["contradicting_record_ids"],
+                *[f"contradiction:{cid}" for cid in syn["contradiction_ids"]],
+            ]),
+        ):
+            for rid in id_list:
+                if rid in seen_cited or rid not in meta_by_id:
+                    continue
+                seen_cited.add(rid)
+                m = meta_by_id[rid]
+                cited_studies.append({
+                    "id": rid,
+                    "title": m["title"],
+                    "role": role,
+                    "status": m["status"],
+                    "category": m["category"],
+                })
+        syn["cited_studies"] = cited_studies
         syn["evidence_summary"] = {
             "supporting_count": len(syn["supporting_record_ids"]),
             "negative_count": len(syn["negative_result_ids"]),

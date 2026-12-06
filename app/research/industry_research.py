@@ -191,7 +191,7 @@ def build_industry_research(
 ) -> dict[str, Any]:
     if not fundamentals_path.exists():
         raise FileNotFoundError(f"fundamental intelligence file not found: {fundamentals_path}")
-    fund = json.loads(fundamentals_path.read_text(encoding="utf-8"))
+    fund = FN.load_fundamentals_raw(fundamentals_path)
     companies: dict[str, list[dict[str, Any]]] = fund.get("companies") or {}
     meta_map: dict[str, dict[str, str]] = fund.get("company_metadata") or {}
 
@@ -324,7 +324,7 @@ def load_industries(
     *,
     sector: str | None = None,
     tickers: str | None = None,
-    limit: int = 80,
+    limit: int = 200,
     industries_path: Path = INDUSTRIES_FILE,
 ) -> dict[str, Any]:
     data = _cached_industries(str(industries_path))

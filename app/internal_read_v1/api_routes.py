@@ -918,7 +918,7 @@ def api_research_fundamentals(
 def api_research_industries(
     sector: str | None = None,
     tickers: str | None = None,
-    limit: int = 80,
+    limit: int = 200,
 ) -> dict[str, Any]:
     """Comparative company & sector research built from point-in-time SEC EDGAR filings
     and pre-holdout post-filing behavior (contract alpha-engine-industry-research/v1)."""

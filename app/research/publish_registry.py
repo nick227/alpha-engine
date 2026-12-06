@@ -57,6 +57,18 @@ def verify_artifacts(*, store_dir: Path | None = None) -> dict[str, Any]:
 
     reg = KR.build_knowledge_registry(None)
     graph = KG.build_knowledge_graph(None)
+    contra_ids = {
+        c["contradiction_id"]
+        for c in (json.loads((root / CT.CONTRADICTIONS_FILE.name).read_text(encoding="utf-8")).get("contradictions") or [])
+    }
+    syn_doc = json.loads((root / SYN.SYNTHESES_FILE.name).read_text(encoding="utf-8"))
+    for syn in syn_doc.get("syntheses") or []:
+        for cid in syn.get("contradiction_ids") or []:
+            if cid not in contra_ids:
+                raise RuntimeError(f"synthesis {syn.get('synthesis_id')} references missing contradiction_id {cid!r}")
+        cited = syn.get("cited_studies") or []
+        if not cited or any(not str(c.get("title") or "").strip() for c in cited):
+            raise RuntimeError(f"synthesis {syn.get('synthesis_id')} must have titled cited_studies")
     node_ids = {n["id"] for n in graph["nodes"]}
     dangling = [e for e in graph["edges"] if e["source"] not in node_ids or e["target"] not in node_ids]
     if dangling:

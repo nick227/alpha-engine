@@ -22,6 +22,7 @@ from app.research import evaluation as EV
 from app.research import fundamentals as FN
 from app.research import industry_research as IR
 from app.research import knowledge_registry as KR
+from app.research import lab as LAB
 from app.research import lab_rules as LR
 from app.research import multi_horizon as MH
 from app.research import observations as OBS
@@ -54,19 +55,21 @@ def _collect_filing_events(
     if not pit_db.exists():
         return []
     t10y2y_points: list[tuple[str, float]] = []
+    baa10y_points: list[tuple[str, float]] = []
     if obs_db.exists():
         with sqlite3.connect(obs_db) as oconn:
-            rows = oconn.execute(
-                "SELECT available_at, value FROM observations "
-                "WHERE series = 'T10Y2Y' AND value IS NOT NULL AND available_at < ? "
-                "ORDER BY available_at, applies_at",
-                (lock_from,),
-            ).fetchall()
-            t10y2y_points = [(str(r[0]), float(r[1])) for r in rows]
+            for sid, dst in (("T10Y2Y", t10y2y_points), ("BAA10Y", baa10y_points)):
+                rows = oconn.execute(
+                    "SELECT available_at, value FROM observations "
+                    "WHERE series = ? AND value IS NOT NULL AND available_at < ? "
+                    "ORDER BY available_at, applies_at",
+                    (sid, lock_from),
+                ).fetchall()
+                dst.extend((str(r[0]), float(r[1])) for r in rows)
 
-    def _asof_t10y2y(dt_str: str) -> float | None:
+    def _asof_series(points: list[tuple[str, float]], dt_str: str) -> float | None:
         val = None
-        for avail, v in t10y2y_points:
+        for avail, v in points:
             if avail <= dt_str:
                 val = v
             else:
@@ -114,14 +117,105 @@ def _collect_filing_events(
                     "rev_yoy": d_vals.get("revenue_yoy_pct"),
                     "op_margin_bps": d_vals.get("operating_margin_yoy_bps"),
                     "debt_to_equity": d_vals.get("debt_to_equity"),
-                    "t10y2y": _asof_t10y2y(rec["filed"]),
+                    "cash_to_debt": d_vals.get("cash_to_debt"),
+                    "cfo_margin": d_vals.get("cfo_margin"),
+                    "t10y2y": _asof_series(t10y2y_points, rec["filed"]),
+                    "baa10y": _asof_series(baa10y_points, rec["filed"]),
                     "r5": r5,
                     "r21": r21,
                     "rem16": rem16,
+                    "z5": r5 / (vol21 * math.sqrt(5)),
                     "z5_abs": abs(r5) / (vol21 * math.sqrt(5)),
                     "z16_abs": abs(rem16) / (vol21 * math.sqrt(16)),
                 })
     return events
+
+
+def _curve_range_coverage(
+    *,
+    datasets_root: Path = MH.DATASETS,
+    obs_db: Path = OBS.DB,
+) -> dict[str, Any]:
+    """Compare walk-forward 21s/63s 80% range coverage across flat/inverted vs steep yield curves."""
+    sb_dir = Path(datasets_root) / "sandbox_v1"
+    if not (sb_dir / "manifest.json").exists() or not obs_db.exists():
+        return {"available": False}
+    sb_df, sb_man = MH.load_dataset("sandbox_v1", out_dir=Path(datasets_root))
+    sb_data = LAB.Data.from_frame(
+        sb_df,
+        sb_man["content_sha256"],
+        holdout_months=int(sb_man.get("holdout_months", 36)),
+        lane=sb_man.get("lane", "macro"),
+    )
+    sb = sb_df[sb_df["d"] < sb_data.holdout_start].copy()
+    with sqlite3.connect(obs_db) as oconn:
+        rows = oconn.execute(
+            "SELECT available_at, value FROM observations "
+            "WHERE series = 'T10Y2Y' AND value IS NOT NULL AND available_at < ? "
+            "ORDER BY available_at, applies_at",
+            (sb_data.holdout_start,),
+        ).fetchall()
+    if not rows:
+        return {"available": False}
+    t10_dates = [str(r[0])[:10] for r in rows]
+    t10_vals = [float(r[1]) for r in rows]
+
+    import bisect
+
+    def _curve_at(d_str: str) -> float | None:
+        pos = bisect.bisect_right(t10_dates, d_str) - 1
+        return t10_vals[pos] if pos >= 0 else None
+
+    targets = ("SPY", "QQQ", "IWM", "XLF", "XLK", "XLE", "XLU")
+    out: dict[str, Any] = {"available": True, "holdout_start": sb_data.holdout_start}
+    for h in (21, 63):
+        flat_hits: list[float] = []
+        steep_hits: list[float] = []
+        for sym in targets:
+            sub = sb[sb["ticker"] == sym]
+            if len(sub) < 200:
+                continue
+            clean = MH._reconstruct_clean_closes(sub)
+            closes = clean["close"].to_numpy(dtype=float)
+            sigmas = clean["sigma_v2"].to_numpy(dtype=float)
+            dates = [str(x)[:10] for x in clean["d"].tolist()]
+            valid = clean["valid"].to_numpy(dtype=bool)
+            ep_r, ep_s, ep_c = [], [], []
+            for i in range(0, len(clean) - h, h):
+                if closes[i] <= 0 or not np.all(valid[i + 1 : i + h + 1]):
+                    continue
+                sc = sigmas[i] * math.sqrt(h) if math.isfinite(sigmas[i]) and sigmas[i] > 0 else float("nan")
+                cv = _curve_at(dates[i])
+                if not math.isfinite(sc) or cv is None:
+                    continue
+                ep_r.append(closes[i + h] / closes[i] - 1.0)
+                ep_s.append(sc)
+                ep_c.append(cv)
+            if len(ep_r) < 24:
+                continue
+            r_arr = np.asarray(ep_r, dtype=float)
+            s_arr = np.asarray(ep_s, dtype=float)
+            c_arr = np.asarray(ep_c, dtype=float)
+            z = r_arr / s_arr
+            warmup = max(12, len(r_arr) // 4)
+            for i in range(warmup, len(r_arr)):
+                q_lo, q_hi = np.quantile(z[:i], [0.10, 0.90])
+                inside = float((r_arr[i] >= q_lo * s_arr[i]) and (r_arr[i] <= q_hi * s_arr[i]))
+                if c_arr[i] <= 0.25:
+                    flat_hits.append(inside)
+                elif c_arr[i] > 0.75:
+                    steep_hits.append(inside)
+        diff, t_st, p_val = _two_sample_z(flat_hits, steep_hits)
+        out[f"h{h}"] = {
+            "n_flat": len(flat_hits),
+            "n_steep": len(steep_hits),
+            "flat_cov80": round(float(np.mean(flat_hits)), 4) if flat_hits else None,
+            "steep_cov80": round(float(np.mean(steep_hits)), 4) if steep_hits else None,
+            "diff": round(diff, 4) if diff is not None else None,
+            "t_stat": round(t_st, 4) if t_st is not None else None,
+            "p_value": round(p_val, 8) if p_val is not None else None,
+        }
+    return out
 
 
 def build_connected_investigations(
@@ -134,7 +228,7 @@ def build_connected_investigations(
     obs_db: Path = OBS.DB,
     out_path: Path = INVESTIGATIONS_FILE,
 ) -> dict[str, Any]:
-    fund = json.loads(fundamentals_path.read_text(encoding="utf-8")) if fundamentals_path.exists() else {}
+    fund = FN.load_fundamentals_raw(fundamentals_path) if fundamentals_path.exists() else {}
     companies: dict[str, list[dict[str, Any]]] = fund.get("companies") or {}
     ind = json.loads(industries_path.read_text(encoding="utf-8")) if industries_path.exists() else {}
     mh = json.loads(horizon_path.read_text(encoding="utf-8")) if horizon_path.exists() else {}
@@ -356,6 +450,198 @@ def build_connected_investigations(
         ],
         "next_questions": [
             "Compare initial reaction direction against 21s drift to test post-earnings announcement drift vs overreaction."
+        ],
+    })
+
+    # 6. Post-filing 5s reaction direction vs sessions 6-21 drift (PEAD vs overreaction)
+    pos_z5 = [e["rem16"] for e in events if e["z5"] >= 1.0]
+    neg_z5 = [e["rem16"] for e in events if e["z5"] <= -1.0]
+    diff6, t6, p6 = _two_sample_z(pos_z5, neg_z5)
+    investigations.append({
+        "investigation_id": "inv_post_filing_pead_vs_overreaction_21s",
+        "title": "Does initial post-filing direction continue over weeks 2-4?",
+        "plain_summary": (
+            f"Comparing {len(pos_z5)} filings with strong positive first-week moves against {len(neg_z5)} sharp negative reactions "
+            + (
+                f"shows sessions 6-21 differ meaningfully ({diff6*100:+.2f}%, p={p6:.4f})."
+                if p6 is not None and p6 < 0.05
+                else (
+                    f"shows no reliable continuation in weeks 2-4 (spread {diff6*100:+.2f}%, p={p6:.3f})."
+                    if p6 is not None
+                    else "lacks enough large directional reactions before the holdout boundary."
+                )
+            )
+        ),
+        "origin_record_ids": [
+            "investigation:inv_post_filing_vol_decay_21s",
+            "fundamental_study:fund_high_vs_low_rev_yoy_post_21s_ret",
+        ],
+        "relation_type": "follows_up",
+        "hypothesis": "Strong positive 5-session post-filing moves (z5 >= +1.0) continue outperforming sharp negative reactions (z5 <= -1.0) during sessions 6-21.",
+        "methodology": "Pre-holdout SEC filings joined with pit_bars; compares non-overlapping sessions 6..21 cumulative returns across extreme positive vs negative week-1 reactions.",
+        "dataset": "sec_edgar_xbrl",
+        "sample_size": len(pos_z5) + len(neg_z5),
+        "verdict": "insufficient_sample" if p6 is None else ("supported" if p6 < 0.05 else "not_supported"),
+        "metrics": {
+            "n_positive_initial": len(pos_z5),
+            "n_negative_initial": len(neg_z5),
+            "positive_follow_mean_r16": round(float(np.mean(pos_z5)), 6) if pos_z5 else None,
+            "negative_follow_mean_r16": round(float(np.mean(neg_z5)), 6) if neg_z5 else None,
+            "diff": round(diff6, 6) if diff6 is not None else None,
+            "t_stat": round(t6, 4) if t6 is not None else None,
+            "p_value": round(p6, 8) if p6 is not None else None,
+        },
+        "limitations": [
+            "SEC XBRL filing dates can lag preliminary earnings press releases by several sessions for large corporations."
+        ],
+        "next_questions": [
+            "Evaluate whether preliminary earnings announcement timestamps show stronger week-2 continuation than formal 10-Q/10-K filing dates."
+        ],
+    })
+
+    # 7. Cash-to-debt buffers under wide credit-spread regimes
+    credit_ev = [e for e in events if e["baa10y"] is not None and (e["cash_to_debt"] is not None or e["cfo_margin"] is not None)]
+    med_baa = float(np.median([e["baa10y"] for e in credit_ev])) if credit_ev else 2.0
+    wide_cred = [e for e in credit_ev if e["baa10y"] >= med_baa]
+    with_cash = [e for e in wide_cred if e["cash_to_debt"] is not None]
+    if len(with_cash) >= 12:
+        med_buf = float(np.median([e["cash_to_debt"] for e in with_cash]))
+        hi_buf = [e["r21"] for e in with_cash if e["cash_to_debt"] >= med_buf]
+        lo_buf = [e["r21"] for e in with_cash if e["cash_to_debt"] < med_buf]
+        buf_metric = "cash_to_debt"
+    else:
+        with_cfo = [e for e in wide_cred if e["cfo_margin"] is not None]
+        med_buf = float(np.median([e["cfo_margin"] for e in with_cfo])) if with_cfo else 0.0
+        hi_buf = [e["r21"] for e in with_cfo if e["cfo_margin"] >= med_buf]
+        lo_buf = [e["r21"] for e in with_cfo if e["cfo_margin"] < med_buf]
+        buf_metric = "cfo_margin"
+    diff7, t7, p7 = _two_sample_z(hi_buf, lo_buf)
+    investigations.append({
+        "investigation_id": "inv_cash_buffer_wide_credit_spreads",
+        "title": "Do stronger cash buffers protect stock returns when corporate credit spreads widen?",
+        "plain_summary": (
+            f"Across {len(hi_buf) + len(lo_buf)} filings during wider BAA10Y credit spreads (>= {med_baa:.2f}%), "
+            + (
+                f"higher-buffer companies averaged {diff7*100:+.2f}% 21-session return differences vs lower-buffer peers (p={p7:.3f})."
+                if p7 is not None
+                else "sample size during wide corporate spread regimes is too small for formal testing."
+            )
+        ),
+        "origin_record_ids": [
+            "investigation:inv_balance_sheet_leverage_yield_curve",
+            "fundamental_study:cross_sector_debt_to_equity_dispersion",
+        ],
+        "relation_type": "follows_up",
+        "hypothesis": "Companies with above-median cash-to-debt buffers outperform below-median peers over 21 sessions after SEC filings when corporate credit spreads widen.",
+        "methodology": f"Joins first-known ALFRED BAA10Y at SEC filed date against pit_bars 21s post-filing returns before {lock_from if 'lock_from' in locals() else LR.LOCK_FROM}, splitting by {buf_metric}.",
+        "dataset": "sec_edgar_xbrl",
+        "sample_size": len(hi_buf) + len(lo_buf),
+        "verdict": "insufficient_sample" if p7 is None else ("supported" if p7 < 0.05 else "not_supported"),
+        "metrics": {
+            "buffer_metric": buf_metric,
+            "baa10y_cutoff": round(med_baa, 4),
+            "buffer_median_cutoff": round(med_buf, 4),
+            "n_high_buffer": len(hi_buf),
+            "n_low_buffer": len(lo_buf),
+            "diff": round(diff7, 6) if diff7 is not None else None,
+            "t_stat": round(t7, 4) if t7 is not None else None,
+            "p_value": round(p7, 8) if p7 is not None else None,
+        },
+        "limitations": [
+            "Corporate credit spreads remained relatively benign over much of the 2024-2026 pit_v4 window compared with recessionary stress episodes."
+        ],
+        "next_questions": [
+            "Re-test cash buffer protection across a broader high-yield spread stress episode when pre-holdout archives extend earlier."
+        ],
+    })
+
+    # 8. Yield-curve regime effect on 21s and 63s volatility-scaled price range coverage
+    curve_cov = _curve_range_coverage(obs_db=obs_db)
+    h21_c = curve_cov.get("h21") or {}
+    h63_c = curve_cov.get("h63") or {}
+    p8 = h63_c.get("p_value") if h63_c.get("p_value") is not None else h21_c.get("p_value")
+    d8 = h63_c.get("diff") if h63_c.get("diff") is not None else h21_c.get("diff")
+    f21 = h21_c.get("flat_cov80")
+    s21 = h21_c.get("steep_cov80")
+    investigations.append({
+        "investigation_id": "inv_yield_curve_multi_horizon_range_coverage",
+        "title": "Do 80% price ranges stay accurate across inverted and steep yield curves?",
+        "plain_summary": (
+            f"Over 18 pre-holdout years of equity and sector ETFs, 1-month 80% range hit rates measured {(f21 or 0)*100:.1f}% when yield curves were flat or inverted vs {(s21 or 0)*100:.1f}% in steep-curve periods."
+            if f21 is not None and s21 is not None
+            else "Pre-holdout multi-horizon sandbox files are needed to split 80% range coverage across yield-curve regimes."
+        ),
+        "origin_record_ids": [
+            "horizon_study:21s",
+            "horizon_study:63s",
+            "investigation:inv_long_horizon_asset_class_scaling",
+        ],
+        "relation_type": "follows_up",
+        "hypothesis": "Walk-forward 80% volatility-scaled range coverage across 21s and 63s windows degrades under flat or inverted yield curves (T10Y2Y <= 0.25%).",
+        "methodology": "Evaluates expanding walk-forward 80% intervals across 7 liquid U.S. equity/sector ETFs on pre-holdout sandbox_v1 joined strictly with first-known ALFRED T10Y2Y.",
+        "dataset": "sandbox_v1",
+        "sample_size": (h21_c.get("n_flat") or 0) + (h21_c.get("n_steep") or 0),
+        "verdict": "insufficient_sample" if p8 is None else ("supported" if p8 < 0.05 else "not_supported"),
+        "metrics": {
+            "h21_flat_cov80": h21_c.get("flat_cov80"),
+            "h21_steep_cov80": h21_c.get("steep_cov80"),
+            "h21_p_value": h21_c.get("p_value"),
+            "h63_flat_cov80": h63_c.get("flat_cov80"),
+            "h63_steep_cov80": h63_c.get("steep_cov80"),
+            "h63_p_value": h63_c.get("p_value"),
+            "diff": d8,
+        },
+        "limitations": [
+            "Non-overlapping 63-session episodes leave modest sample counts during rare deep curve inversions."
+        ],
+        "next_questions": [
+            "Evaluate whether yield-curve slope improves range interval sharpness when combined with volatility term structure."
+        ],
+    })
+
+    # 9. Operating margin expansion (>= +100 bps) vs compression (<= -100 bps) 21s post-filing drift
+    exp_m = [e["r21"] for e in events if e["op_margin_bps"] is not None and e["op_margin_bps"] >= 100.0]
+    cmp_m = [e["r21"] for e in events if e["op_margin_bps"] is not None and e["op_margin_bps"] <= -100.0]
+    diff9, t9, p9 = _two_sample_z(exp_m, cmp_m)
+    investigations.append({
+        "investigation_id": "inv_operating_margin_expansion_vs_drift_21s",
+        "title": "Do operating margin improvements produce post-filing 1-month stock outperformance?",
+        "plain_summary": (
+            f"Across {len(exp_m)} margin-expanding filings (>= +1.0 pt YoY) vs {len(cmp_m)} margin-compressing filings (<= -1.0 pt), "
+            + (
+                f"21-session post-filing returns showed no reliable spread ({diff9*100:+.2f}%, p={p9:.3f})."
+                if p9 is not None and p9 >= 0.05
+                else (
+                    f"margin expanders differed by {diff9*100:+.2f}% over 21 sessions (p={p9:.4f})."
+                    if p9 is not None
+                    else "sample counts around +/-1.0 pt margin shifts remain too small before the holdout boundary."
+                )
+            )
+        ),
+        "origin_record_ids": [
+            "fundamental_study:fund_margin_expand_vs_compress_post_5s_z",
+            "fundamental_study:cross_sector_operating_margin_dispersion",
+        ],
+        "relation_type": "follows_up",
+        "hypothesis": "Companies expanding operating margins by at least 100 bps YoY outperform peers compressing margins by at least 100 bps over 21 sessions after SEC filing dates.",
+        "methodology": "Tests non-overlapping pre-holdout SEC filings (< 2026-05-28) across expanded S&P 500 coverage for 21-session return separation.",
+        "dataset": "sec_edgar_xbrl",
+        "sample_size": len(exp_m) + len(cmp_m),
+        "verdict": "insufficient_sample" if p9 is None else ("supported" if p9 < 0.05 else "not_supported"),
+        "metrics": {
+            "n_margin_expanding": len(exp_m),
+            "n_margin_compressing": len(cmp_m),
+            "expand_mean_r21": round(float(np.mean(exp_m)), 6) if exp_m else None,
+            "compress_mean_r21": round(float(np.mean(cmp_m)), 6) if cmp_m else None,
+            "diff": round(diff9, 6) if diff9 is not None else None,
+            "t_stat": round(t9, 4) if t9 is not None else None,
+            "p_value": round(p9, 8) if p9 is not None else None,
+        },
+        "limitations": [
+            "One-year margin deltas reflect GAAP operating items and may coincide with expectations already priced in prior to formal 10-Q/10-K filing."
+        ],
+        "next_questions": [
+            "Compare post-filing margin surprise against long-run 1-year valuation stability once multi-year pit panels mature."
         ],
     })
 

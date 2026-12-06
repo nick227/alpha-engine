@@ -33,6 +33,18 @@ from app.research_publication.contract import canonical, sha256_hex
 CONTRACT = "alpha-engine-fundamental-intelligence/v1"
 STORE = Path(__file__).resolve().parent / "findings_data"
 FUNDAMENTALS_FILE = STORE / "fundamental_intelligence.json"
+LOCAL_FULL_FILE = OBS.DB.parent / "sec_fundamentals_full.json"
+PACKAGE_MAX_PERIODS = 28
+
+BASE_FIELDS = ("period_end", "filed", "period_type", "form")
+METRIC_FIELDS = (
+    "revenue", "gross_profit", "operating_income", "net_income", "eps_diluted", "cfo",
+    "total_assets", "total_liabilities", "stockholders_equity", "cash_and_equivalents", "long_term_debt",
+)
+DERIVED_FIELDS = (
+    "revenue_yoy_pct", "net_income_yoy_pct", "eps_yoy_pct", "gross_margin", "operating_margin",
+    "net_margin", "cfo_margin", "operating_margin_yoy_bps", "cfo_to_net_income", "debt_to_equity", "cash_to_debt",
+)
 
 CORE_TICKERS = (
     # Original 20 core tickers preserved
@@ -50,6 +62,12 @@ CORE_TICKERS = (
     "NEE", "DUK", "SO", "D", "AEP",
     "PLD", "AMT", "EQIX", "SPG", "O",
     "LIN", "APD", "SHW", "FCX", "NEM", "ECL",
+    # Phase 2 depth expansion: 45 liquid TradeLoom-covered S&P 500 companies (120 total)
+    "TSLA", "IBM", "QCOM", "TXN", "INTU", "AMAT", "NOW", "DELL", "SMCI", "ACN",
+    "AMGN", "BMY", "DHR", "ISRG", "MDT", "SYK", "REGN", "VRTX", "CI", "HUM", "MCK", "BDX", "ZTS",
+    "BA", "LMT", "ETN", "CSX", "ITW", "WM",
+    "C", "SCHW", "CME", "ICE", "SPGI", "PGR", "CB", "AON", "FIS", "FISV",
+    "BKNG", "F", "GM", "PM", "MO", "CHTR",
 )
 
 COMPANY_METADATA: dict[str, dict[str, str]] = {
@@ -128,10 +146,55 @@ COMPANY_METADATA: dict[str, dict[str, str]] = {
     "FCX": {"name": "Freeport-McMoRan Inc.", "sector": "Materials", "industry": "Copper & Mining"},
     "NEM": {"name": "Newmont Corp.", "sector": "Materials", "industry": "Gold Mining"},
     "ECL": {"name": "Ecolab Inc.", "sector": "Materials", "industry": "Water & Hygiene Chemicals"},
+    "TSLA": {"name": "Tesla Inc.", "sector": "Consumer Discretionary", "industry": "Electric Vehicles & Energy Storage"},
+    "IBM": {"name": "International Business Machines Corp.", "sector": "Technology", "industry": "IT Consulting & Enterprise Systems"},
+    "QCOM": {"name": "QUALCOMM Inc.", "sector": "Technology", "industry": "Semiconductors"},
+    "TXN": {"name": "Texas Instruments Inc.", "sector": "Technology", "industry": "Analog Semiconductors"},
+    "INTU": {"name": "Intuit Inc.", "sector": "Technology", "industry": "Financial & Tax Software"},
+    "AMAT": {"name": "Applied Materials Inc.", "sector": "Technology", "industry": "Semiconductor Equipment"},
+    "NOW": {"name": "ServiceNow Inc.", "sector": "Technology", "industry": "Enterprise Workflow Software"},
+    "DELL": {"name": "Dell Technologies Inc.", "sector": "Technology", "industry": "Enterprise Hardware & Infrastructure"},
+    "SMCI": {"name": "Super Micro Computer Inc.", "sector": "Technology", "industry": "Server & Storage Systems"},
+    "ACN": {"name": "Accenture plc", "sector": "Technology", "industry": "IT Consulting & Services"},
+    "AMGN": {"name": "Amgen Inc.", "sector": "Health Care", "industry": "Biotechnology"},
+    "BMY": {"name": "Bristol-Myers Squibb Co.", "sector": "Health Care", "industry": "Biopharmaceuticals"},
+    "DHR": {"name": "Danaher Corp.", "sector": "Health Care", "industry": "Life Sciences & Diagnostics"},
+    "ISRG": {"name": "Intuitive Surgical Inc.", "sector": "Health Care", "industry": "Surgical Robotics"},
+    "MDT": {"name": "Medtronic plc", "sector": "Health Care", "industry": "Medical Devices"},
+    "SYK": {"name": "Stryker Corp.", "sector": "Health Care", "industry": "Orthopedic & Surgical Devices"},
+    "REGN": {"name": "Regeneron Pharmaceuticals Inc.", "sector": "Health Care", "industry": "Biotechnology"},
+    "VRTX": {"name": "Vertex Pharmaceuticals Inc.", "sector": "Health Care", "industry": "Biotechnology"},
+    "CI": {"name": "The Cigna Group", "sector": "Health Care", "industry": "Managed Care & Pharmacy Benefits"},
+    "HUM": {"name": "Humana Inc.", "sector": "Health Care", "industry": "Managed Care & Medicare"},
+    "MCK": {"name": "McKesson Corp.", "sector": "Health Care", "industry": "Healthcare Distribution"},
+    "BDX": {"name": "Becton, Dickinson and Co.", "sector": "Health Care", "industry": "Medical Diagnostics & Supplies"},
+    "ZTS": {"name": "Zoetis Inc.", "sector": "Health Care", "industry": "Animal Health Pharmaceuticals"},
+    "BA": {"name": "The Boeing Co.", "sector": "Industrials", "industry": "Aerospace & Commercial Aircraft"},
+    "LMT": {"name": "Lockheed Martin Corp.", "sector": "Industrials", "industry": "Aerospace & Defense"},
+    "ETN": {"name": "Eaton Corp. plc", "sector": "Industrials", "industry": "Electrical Power Management"},
+    "CSX": {"name": "CSX Corp.", "sector": "Industrials", "industry": "Railroads"},
+    "ITW": {"name": "Illinois Tool Works Inc.", "sector": "Industrials", "industry": "Specialty Industrial Machinery"},
+    "WM": {"name": "Waste Management Inc.", "sector": "Industrials", "industry": "Environmental & Waste Services"},
+    "C": {"name": "Citigroup Inc.", "sector": "Financials", "industry": "Diversified Banking"},
+    "SCHW": {"name": "Charles Schwab Corp.", "sector": "Financials", "industry": "Brokerage & Wealth Management"},
+    "CME": {"name": "CME Group Inc.", "sector": "Financials", "industry": "Financial Exchanges"},
+    "ICE": {"name": "Intercontinental Exchange Inc.", "sector": "Financials", "industry": "Financial Exchanges & Data"},
+    "SPGI": {"name": "S&P Global Inc.", "sector": "Financials", "industry": "Financial Ratings & Market Data"},
+    "PGR": {"name": "Progressive Corp.", "sector": "Financials", "industry": "Property & Casualty Insurance"},
+    "CB": {"name": "Chubb Ltd.", "sector": "Financials", "industry": "Property & Casualty Insurance"},
+    "AON": {"name": "Aon plc", "sector": "Financials", "industry": "Insurance Brokerage & Advisory"},
+    "FIS": {"name": "Fidelity National Information Services Inc.", "sector": "Financials", "industry": "Financial Technology"},
+    "FISV": {"name": "Fiserv Inc.", "sector": "Financials", "industry": "Payments & Financial Technology"},
+    "BKNG": {"name": "Booking Holdings Inc.", "sector": "Consumer Discretionary", "industry": "Online Travel Platforms"},
+    "F": {"name": "Ford Motor Co.", "sector": "Consumer Discretionary", "industry": "Automobiles"},
+    "GM": {"name": "General Motors Co.", "sector": "Consumer Discretionary", "industry": "Automobiles"},
+    "PM": {"name": "Philip Morris International Inc.", "sector": "Consumer Staples", "industry": "Tobacco & Smoke-Free Products"},
+    "MO": {"name": "Altria Group Inc.", "sector": "Consumer Staples", "industry": "Tobacco"},
+    "CHTR": {"name": "Charter Communications Inc.", "sector": "Communication Services", "industry": "Cable & Broadband"},
 }
 
 SEC_USER_AGENT = "AlphaEngineResearch/1.0 (research@tradeloom.local)"
-SEC_PACE_SECONDS = 0.2
+SEC_PACE_SECONDS = 0.12
 
 CONCEPT_MAP: dict[str, tuple[str, ...]] = {
     "revenue": (
@@ -207,7 +270,7 @@ def fetch_cik_map(tickers: tuple[str, ...] = CORE_TICKERS) -> dict[str, str]:
     return out
 
 
-def extract_discrete_periods(facts_payload: dict[str, Any], ticker: str, *, max_periods: int = 20) -> list[dict[str, Any]]:
+def extract_discrete_periods(facts_payload: dict[str, Any], ticker: str, *, max_periods: int | None = None) -> list[dict[str, Any]]:
     """Extract point-in-time discrete quarterly (10-Q ~90d) and annual (10-K ~365d) flow + balance-sheet filings."""
     us_gaap = (facts_payload.get("facts") or {}).get("us-gaap") or {}
     # Keyed by (end_date, filed_date, period_type) -> metric dict
@@ -298,7 +361,8 @@ def extract_discrete_periods(facts_payload: dict[str, Any], ticker: str, *, max_
             earliest_by_period[pk] = rec
 
     ordered = sorted(earliest_by_period.values(), key=lambda r: (r["filed"], r["period_end"]))
-    return _enrich_growth_and_margins(ordered)[-max_periods:]
+    enriched = _enrich_growth_and_margins(ordered)
+    return enriched[-max_periods:] if max_periods is not None else enriched
 
 
 def _pct_change(cur: float | None, prev: float | None) -> float | None:
@@ -507,6 +571,56 @@ def _post_filing_event_study(
     return [s for s in studies if s is not None]
 
 
+def pack_companies_columnar(
+    companies: dict[str, list[dict[str, Any]]],
+) -> tuple[dict[str, list[str]], dict[str, list[list[Any]]]]:
+    """Encode company filings into a schema-less columnar representation to avoid key overhead."""
+    schema = {
+        "base": list(BASE_FIELDS),
+        "metrics": list(METRIC_FIELDS),
+        "derived": list(DERIVED_FIELDS),
+    }
+    rows_by_ticker: dict[str, list[list[Any]]] = {}
+    for sym in sorted(companies.keys()):
+        rows: list[list[Any]] = []
+        for rec in companies[sym]:
+            m = rec.get("metrics") or {}
+            d = rec.get("derived") or {}
+            base_vals = [rec.get(k) for k in BASE_FIELDS]
+            m_vals = [m.get(k) for k in METRIC_FIELDS]
+            d_vals = [d.get(k) for k in DERIVED_FIELDS]
+            rows.append([*base_vals, m_vals, d_vals])
+        rows_by_ticker[sym] = rows
+    return schema, rows_by_ticker
+
+
+def unpack_fundamentals_payload(data: dict[str, Any]) -> dict[str, Any]:
+    """Rehydrate columnar `companies_rows` back into `companies` dict map transparently."""
+    if "companies" in data or "companies_rows" not in data:
+        return data
+    schema = data.get("filing_schema") or {}
+    base_keys = schema.get("base") or BASE_FIELDS
+    metric_keys = schema.get("metrics") or METRIC_FIELDS
+    derived_keys = schema.get("derived") or DERIVED_FIELDS
+    companies: dict[str, list[dict[str, Any]]] = {}
+    for sym, rows in (data.get("companies_rows") or {}).items():
+        recs: list[dict[str, Any]] = []
+        for row in rows:
+            n_b = len(base_keys)
+            base_part = {base_keys[i]: row[i] for i in range(min(n_b, len(row)))}
+            m_arr = row[n_b] if len(row) > n_b and isinstance(row[n_b], list) else []
+            d_arr = row[n_b + 1] if len(row) > n_b + 1 and isinstance(row[n_b + 1], list) else []
+            metrics = {metric_keys[i]: m_arr[i] for i in range(min(len(metric_keys), len(m_arr))) if m_arr[i] is not None}
+            derived = {derived_keys[i]: d_arr[i] for i in range(min(len(derived_keys), len(d_arr))) if d_arr[i] is not None}
+            recs.append({**base_part, "metrics": metrics, "derived": derived})
+        companies[sym] = recs
+    return {**data, "companies": companies}
+
+
+def load_fundamentals_raw(fundamentals_path: Path = FUNDAMENTALS_FILE) -> dict[str, Any]:
+    return unpack_fundamentals_payload(json.loads(fundamentals_path.read_text(encoding="utf-8")))
+
+
 def build_fundamental_intelligence(
     *,
     tickers: tuple[str, ...] = CORE_TICKERS,
@@ -527,7 +641,7 @@ def build_fundamental_intelligence(
             continue
         try:
             facts = _sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json")
-            recs = extract_discrete_periods(facts, ticker.upper(), max_periods=20)
+            recs = extract_discrete_periods(facts, ticker.upper(), max_periods=None)
             if recs:
                 sym = ticker.upper()
                 companies[sym] = recs
@@ -540,6 +654,16 @@ def build_fundamental_intelligence(
 
     if persist_observations and all_obs_records:
         _persist_to_observations(all_obs_records, obs_db=obs_db)
+        local_full_path = obs_db.parent / LOCAL_FULL_FILE.name
+        local_full_path.parent.mkdir(parents=True, exist_ok=True)
+        local_full_doc = {
+            "contract": f"{CONTRACT}:local-full",
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "companies_covered": len(companies),
+            "total_filings": sum(len(v) for v in companies.values()),
+            "companies": companies,
+        }
+        local_full_path.write_text(json.dumps(local_full_doc, separators=(",", ":")), encoding="utf-8")
 
     studies = _post_filing_event_study(companies, pit_db=pit_db, lock_from=LR.LOCK_FROM)
 
@@ -547,38 +671,50 @@ def build_fundamental_intelligence(
         COMPANY_METADATA.get(sym, {}).get("sector", "Other")
         for sym in companies
     })
-    payload = {
-        "contract": CONTRACT,
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "source": "SEC EDGAR XBRL companyfacts API (discrete 10-Q quarterly & 10-K annual filings)",
-        "governance": {
-            "point_in_time_key": "sec_filed_date",
-            "holdout_used": False,
-            "agent_holdout_access": "forbidden",
-            "holdout_lock_from": LR.LOCK_FROM,
-        },
-        "summary": {
-            "companies_covered": len(companies),
-            "sectors_covered": sectors_covered,
-            "total_filings_stored": sum(len(v) for v in companies.values()),
-            "failed_tickers": failed,
-        },
-        "company_metadata": {
-            sym: COMPANY_METADATA[sym] for sym in sorted(companies) if sym in COMPANY_METADATA
-        },
-        "companies": companies,
-        "empirical_studies": studies,
-        "limitations": [
-            "SEC XBRL companyfacts omit unaudited non-GAAP adjustments and company-provided guidance.",
-            "Post-filing event studies only cover filings within pit_bars pre-holdout span (< 2026-05-28).",
-            "Point-in-time cutoff strictly enforces filed <= as_of to eliminate restatement/filing look-ahead.",
-        ],
-    }
-    payload["artifact_sha256"] = sha256_hex(canonical(payload["companies"]))
+    local_full_filings = sum(len(v) for v in companies.values())
+    for history_cap in (PACKAGE_MAX_PERIODS, 24, 20):
+        packaged_companies = {sym: recs[-history_cap:] for sym, recs in companies.items()}
+        schema, companies_rows = pack_companies_columnar(packaged_companies)
+        artifact_sha = sha256_hex(canonical(packaged_companies))
+        payload = {
+            "contract": CONTRACT,
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "source": "SEC EDGAR XBRL companyfacts API (discrete 10-Q quarterly & 10-K annual filings)",
+            "governance": {
+                "point_in_time_key": "sec_filed_date",
+                "holdout_used": False,
+                "agent_holdout_access": "forbidden",
+                "holdout_lock_from": LR.LOCK_FROM,
+            },
+            "summary": {
+                "companies_covered": len(packaged_companies),
+                "sectors_covered": sectors_covered,
+                "total_filings_stored": sum(len(v) for v in packaged_companies.values()),
+                "local_full_filings_count": local_full_filings,
+                "packaged_max_periods_per_company": history_cap,
+                "packaging_format": "columnar_v1",
+                "failed_tickers": failed,
+            },
+            "company_metadata": {
+                sym: COMPANY_METADATA[sym] for sym in sorted(packaged_companies) if sym in COMPANY_METADATA
+            },
+            "filing_schema": schema,
+            "companies_rows": companies_rows,
+            "empirical_studies": studies,
+            "limitations": [
+                "SEC XBRL companyfacts omit unaudited non-GAAP adjustments and company-provided guidance.",
+                "Post-filing event studies only cover filings within pit_bars pre-holdout span (< 2026-05-28).",
+                "Point-in-time cutoff strictly enforces filed <= as_of to eliminate restatement/filing look-ahead.",
+            ],
+            "artifact_sha256": artifact_sha,
+        }
+        serialized = json.dumps(payload, separators=(",", ":"))
+        if len(serialized.encode("utf-8")) <= 980_000:
+            break
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    out_path.write_text(serialized, encoding="utf-8")
     _cached_fundamentals.cache_clear()
-    return payload
+    return {**payload, "companies": packaged_companies}
 
 
 @lru_cache(maxsize=1)
@@ -586,7 +722,7 @@ def _cached_fundamentals(path_str: str) -> dict[str, Any] | None:
     p = Path(path_str)
     if not p.exists():
         return None
-    return json.loads(p.read_text(encoding="utf-8"))
+    return load_fundamentals_raw(p)
 
 
 def load_fundamentals(

@@ -27,10 +27,10 @@ def test_stock_directory_and_dossier_http(tmp_path: Path, monkeypatch: pytest.Mo
         assert r_dir.status_code == 200
         d_body = r_dir.json()
         assert d_body["contract"] == SD.DIRECTORY_CONTRACT
-        assert d_body["summary"]["with_fundamentals"] >= 60
+        assert d_body["summary"]["with_fundamentals"] >= 110
 
-        # Non-20 newly added S&P ticker (AMD or JNJ)
-        for sym in ("AAPL", "JNJ", "AMD"):
+        # Includes expanded Phase 2 S&P 500 ticker (TSLA) plus earlier covered tickers
+        for sym in ("AAPL", "JNJ", "AMD", "TSLA"):
             r_dos = client.get(f"/api/research/stocks/{sym}/dossier", headers={"X-Internal-Key": "e4-key"})
             assert r_dos.status_code == 200
             dos = r_dos.json()
@@ -42,5 +42,6 @@ def test_stock_directory_and_dossier_http(tmp_path: Path, monkeypatch: pytest.Mo
             assert dos["industry_comparison"]["sector_benchmark"] is not None
             assert len(dos["scientific_evidence"]["records"]) >= 1
             assert len(dos["scientific_evidence"]["syntheses"]) >= 1
+            assert isinstance(dos["scientific_evidence"].get("contradictions"), list)
 
         assert client.get("/api/research/stocks/NOPE999/dossier", headers={"X-Internal-Key": "e4-key"}).status_code == 404

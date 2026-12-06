@@ -70,6 +70,9 @@ def build_contradictions(
     qqq_macro = macro_map.get("macro_monetary_policy_qqq_63s_hiking_vs_cutting") or {}
     sec_disp = cross_studies.get("cross_sector_operating_margin_dispersion") or {}
     post_rev = fund_studies.get("fund_high_vs_low_rev_yoy_post_21s_ret") or {}
+    vol_dec = inv_map.get("inv_post_filing_vol_decay_21s") or {}
+    pead_dir = inv_map.get("inv_post_filing_pead_vs_overreaction_21s") or {}
+    n_ind_co = (ind_doc.get("summary") or {}).get("companies_covered", 120)
 
     items: list[dict[str, Any]] = [
         {
@@ -199,7 +202,7 @@ def build_contradictions(
             "side_a": {
                 "record_id": "fundamental_study:cross_sector_operating_margin_dispersion",
                 "claim": "Operating profitability differs systematically across all 11 GICS sectors in SEC EDGAR filings.",
-                "metric_summary": f"Kruskal-Wallis H={sec_disp.get('h_statistic', 0):.1f}, n={sec_disp.get('observations', 75)}",
+                "metric_summary": f"Kruskal-Wallis H={sec_disp.get('h_statistic', 0):.1f}, n={sec_disp.get('observations', n_ind_co)}",
             },
             "side_b": {
                 "record_id": "fundamental_study:fund_high_vs_low_rev_yoy_post_21s_ret",
@@ -207,8 +210,31 @@ def build_contradictions(
                 "metric_summary": f"21d diff {post_rev.get('diff', 0)*100:+.2f}% (p={post_rev.get('p_value', 0):.2f})",
             },
             "condition_explaining_difference": "Publicly filed financial statements explain long-run business economics and balance-sheet resilience, not unpriced short-term directional returns.",
-            "related_tickers": ["AAPL", "MSFT", "WMT", "JPM"],
-            "related_sectors": ["Technology", "Consumer Staples", "Financials"],
+            "related_tickers": ["AAPL", "MSFT", "WMT", "JPM", "TSLA", "LMT"],
+            "related_sectors": ["Technology", "Consumer Staples", "Financials", "Health Care", "Industrials"],
+        },
+        {
+            "contradiction_id": "contra_post_filing_vol_persists_while_direction_fades",
+            "title": "Post-filing volatility lingers into weeks 2-4 even when initial price direction stalls",
+            "kind": "horizon_divergence",
+            "status": "regime_explained",
+            "plain_explanation": (
+                "Large initial 5-session moves after SEC filings keep subsequent 3-week move magnitude wider than baseline, "
+                "yet whether the first week went up or down does not reliably predict positive follow-through over weeks 2-4."
+            ),
+            "side_a": {
+                "record_id": "investigation:inv_post_filing_vol_decay_21s",
+                "claim": "Stocks with large first-week post-filing moves continue showing wider standardized dispersion over sessions 6-21.",
+                "metric_summary": f"Dispersion spread {(vol_dec.get('metrics') or {}).get('diff', 0):+.2f} sigma (p={(vol_dec.get('metrics') or {}).get('p_value', 0):.4f})",
+            },
+            "side_b": {
+                "record_id": "investigation:inv_post_filing_pead_vs_overreaction_21s",
+                "claim": "First-week post-filing direction alone does not produce reliable continuation drift over sessions 6-21.",
+                "metric_summary": f"Direction spread {((pead_dir.get('metrics') or {}).get('diff') or 0)*100:+.2f}% (p={(pead_dir.get('metrics') or {}).get('p_value') or 1:.3f})",
+            },
+            "condition_explaining_difference": "Information arrival after major filings triggers sustained hedging and reallocation (raising range width) even after initial directional mispricing settles.",
+            "related_tickers": ["NVDA", "TSLA", "AMZN", "META", "AMD", "ISRG"],
+            "related_sectors": ["Technology", "Consumer Discretionary", "Health Care", "Communication Services"],
         },
     ]
 
