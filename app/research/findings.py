@@ -89,11 +89,22 @@ def package() -> dict[str, Any]:
 
 
 @lru_cache(maxsize=1)
-def load() -> dict[str, Any] | None:
+def _load_at(mtime_ns: int) -> dict[str, Any] | None:
     try:
         return json.loads(FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def load() -> dict[str, Any] | None:
+    try:
+        mtime_ns = FILE.stat().st_mtime_ns
+    except OSError:
+        return None
+    return _load_at(mtime_ns)
+
+
+load.cache_clear = _load_at.cache_clear  # type: ignore[attr-defined]
 
 
 if __name__ == "__main__":
