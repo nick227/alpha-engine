@@ -1,7 +1,7 @@
 # Local Laboratory Worker & Signed-Publication Architecture (Subsequent Agent-Commissioned Research)
 
-> **Status:** Phase 1 Architecture Specification (prerequisite for Phase 3 agent-commissioned research)  
-> **Scope:** Alpha Engine (`app/research/lab.py`, `app/research/lab_rules.py`, `app/research_publication/`) and TradeLoom (`researchLedger` / Evidence Gateway)
+> **Status:** Implemented (Historical Architecture Specification — see [`docs/research/ALPHA_ENGINE_HANDBOOK.md`](ALPHA_ENGINE_HANDBOOK.md) and [`docs/contracts/commissioned-laboratory-v1.md`](../contracts/commissioned-laboratory-v1.md) for current operations, cron schedules, and Ed25519 worker usage)  
+> **Scope:** Alpha Engine (`app/research/commissioned_lab.py`, `commissioned_worker.py`, `lab.py`, `lab_rules.py`, `app/research_publication/`) and TradeLoom (`researchLedger` / Evidence Gateway)
 
 ## 1. Architectural Boundaries & Storage Constraints
 
