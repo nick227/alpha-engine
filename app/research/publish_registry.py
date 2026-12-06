@@ -15,12 +15,13 @@ from typing import Any
 from app.research import analogs as AN
 from app.research import discovery_engine as DE
 from app.research import fundamentals as FN
+from app.research import industry_research as IR
 from app.research import knowledge_graph as KG
 from app.research import knowledge_registry as KR
 from app.research import macro_intelligence as MI
 from app.research import multi_horizon as MH
 
-MAX_ARTIFACT_BYTES = 350 * 1024
+MAX_ARTIFACT_BYTES = 1024 * 1024
 
 
 def verify_artifacts(*, store_dir: Path | None = None) -> dict[str, Any]:
@@ -31,6 +32,7 @@ def verify_artifacts(*, store_dir: Path | None = None) -> dict[str, Any]:
         "macro_analog_states": root / AN.MACRO_ARCHIVE_FILE.name,
         "multi_horizon_science": root / MH.SCIENCE_FILE.name,
         "fundamental_intelligence": root / FN.FUNDAMENTALS_FILE.name,
+        "industry_research": root / IR.INDUSTRIES_FILE.name,
         "macro_intelligence": root / MI.MACRO_FILE.name,
     }
     report: dict[str, Any] = {}
