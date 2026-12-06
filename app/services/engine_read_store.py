@@ -309,17 +309,24 @@ class EngineReadStore:
     def __init__(self, db_path: str | Path = "data/alpha.db") -> None:
         self.db_path = str(db_path)
         self._local = threading.local()
-        self._local.conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        self._local.conn.row_factory = sqlite3.Row
+        self._conns_lock = threading.Lock()
+        self._conns: set[sqlite3.Connection] = set()
+        self._local.conn = self._open_conn()
         self._consensus_has_horizon = False
         self._ensure_read_model_contract()
+
+    def _open_conn(self) -> sqlite3.Connection:
+        c = sqlite3.connect(self.db_path, check_same_thread=False)
+        c.row_factory = sqlite3.Row
+        with self._conns_lock:
+            self._conns.add(c)
+        return c
 
     @property
     def conn(self) -> sqlite3.Connection:
         c = getattr(self._local, "conn", None)
         if c is None:
-            c = sqlite3.connect(self.db_path, check_same_thread=False)
-            c.row_factory = sqlite3.Row
+            c = self._open_conn()
             self._local.conn = c
         return c
 
@@ -695,11 +702,16 @@ class EngineReadStore:
             pass
 
     def close(self) -> None:
-        try:
-            c = getattr(self._local, "conn", None)
-            if c is not None:
+        with self._conns_lock:
+            conns = list(self._conns)
+            self._conns.clear()
+        for c in conns:
+            try:
                 c.close()
-                self._local.conn = None
+            except Exception:
+                pass
+        try:
+            self._local.conn = None
         except Exception:
             pass
 
