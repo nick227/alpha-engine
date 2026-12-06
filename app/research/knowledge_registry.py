@@ -588,6 +588,7 @@ def build_knowledge_registry(
 
     from app.research import discovery_engine as DE
     from app.research import fundamentals as FN
+    from app.research import incremental_refresh as IRF
     from app.research import industry_research as IR
     from app.research import knowledge_graph as KG
     from app.research import macro_intelligence as MI
@@ -745,12 +746,23 @@ def build_knowledge_registry(
     supported_directional = sum(1 for f in directional if f["status"] == "supported")
     validated_forward = sum(1 for f in forward_items if f["status"] == "supported")
 
+    refresh_stat = IRF.load_refresh_status()
+
     return {
         "contract": CONTRACT,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "tenant_id": tenant_id,
         "as_of_session": as_of_session,
         "filters": {"category": category, "status": status},
+        "metadata": {
+            "refresh_status": {
+                "status": refresh_stat.get("status"),
+                "generated_at": refresh_stat.get("generated_at"),
+                "watermarks": refresh_stat.get("watermarks"),
+                "total_packaged_bytes": refresh_stat.get("total_packaged_bytes"),
+                "status_sha256": refresh_stat.get("status_sha256"),
+            },
+        },
         "summary": {
             "total_findings": len(filtered),
             "directional_hypotheses_tested": len(directional),

@@ -27,8 +27,15 @@ from app.research_publication.contract import canonical, sha256_hex
 CONTRACT = "alpha-engine-multi-horizon-science/v1"
 STORE = Path(__file__).resolve().parent / "findings_data"
 SCIENCE_FILE = STORE / "multi_horizon_science.json"
-HORIZONS = (1, 5, 21, 63)
-HORIZON_LABELS = {1: "daily", 5: "weekly", 21: "monthly", 63: "quarterly"}
+HORIZONS = (1, 5, 21, 63, 126, 252)
+HORIZON_LABELS = {
+    1: "daily",
+    5: "weekly",
+    21: "monthly",
+    63: "quarterly",
+    126: "semi_annual",
+    252: "annual",
+}
 MIN_SUFFICIENT_EPISODES = 10
 ALPHA = 0.20  # 80% intervals matching lab.ALPHA
 
@@ -65,8 +72,9 @@ def _walkforward_range_metrics(rets: np.ndarray, scales: np.ndarray) -> dict[str
     r = rets[ok]
     s = scales[ok]
     n = len(r)
-    warmup = max(12, n // 4)
-    if n < warmup + 10:
+    warmup = max(8, n // 3) if n < 36 else max(12, n // 4)
+    min_eval = 5 if n < 36 else 10
+    if n < warmup + min_eval:
         return {"coverage80": None, "median_width": None, "interval_score": None, "wf_episodes": 0}
     z = r / s
     lo_preds, hi_preds, realized = [], [], []
@@ -269,17 +277,47 @@ def multi_horizon_from_frames(
             for r in sub
             if isinstance(r.get("walkforward_range80"), dict) and r["walkforward_range80"].get("interval_score") is not None
         ]
+        pos_rates = [r["pct_positive"] for r in sub if r.get("pct_positive") is not None]
+        ann_vols = [r["annualized_vol"] for r in sub if r.get("annualized_vol") is not None]
         horizon_summary.append({
             "horizon_sessions": h,
             "horizon_label": HORIZON_LABELS[h],
             "entities_evaluated": len(sub),
             "median_variance_ratio": round(float(np.median(vrs)), 4) if vrs else None,
+            "median_pct_positive": round(float(np.median(pos_rates)), 4) if pos_rates else None,
+            "median_annualized_vol": round(float(np.median(ann_vols)), 4) if ann_vols else None,
             "mean_wf_coverage80": round(float(np.mean(covs)), 4) if covs else None,
             "mean_wf_interval_score": round(float(np.mean(isc)), 6) if isc else None,
             "holm_significant_non_random_walk": sum(1 for r in sub if r.get("vr_holm_significant")),
         })
 
     pit_summary = _pit_horizon_summary(pit_df, pit_lock_from) if pit_df is not None else []
+
+    longitudinal_findings: list[dict[str, Any]] = []
+    for ac_key, ac_title in (
+        ("equity_index", "Broad U.S. stock indexes"),
+        ("sector_etf", "U.S. sector ETFs"),
+        ("commodity", "Commodities (WTI & Brent crude)"),
+        ("fx", "Major currencies"),
+    ):
+        ac_rows = [
+            r for r in records
+            if r["asset_class"] == ac_key and r["sample_sufficiency"] == "sufficient"
+        ]
+        by_h = {int(r["horizon_sessions"]): r for r in ac_rows}
+        h_21 = [r["variance_ratio"] for r in ac_rows if r["horizon_sessions"] == 21 and r.get("variance_ratio") is not None]
+        h_252 = [r["variance_ratio"] for r in ac_rows if r["horizon_sessions"] == 252 and r.get("variance_ratio") is not None]
+        pos_1 = [r["pct_positive"] for r in ac_rows if r["horizon_sessions"] == 1 and r.get("pct_positive") is not None]
+        pos_252 = [r["pct_positive"] for r in ac_rows if r["horizon_sessions"] == 252 and r.get("pct_positive") is not None]
+        longitudinal_findings.append({
+            "asset_class": ac_key,
+            "label": ac_title,
+            "median_vr_21s": round(float(np.median(h_21)), 4) if h_21 else None,
+            "median_vr_252s": round(float(np.median(h_252)), 4) if h_252 else None,
+            "median_pct_positive_1s": round(float(np.median(pos_1)), 4) if pos_1 else None,
+            "median_pct_positive_252s": round(float(np.median(pos_252)), 4) if pos_252 else None,
+            "entities_measured": len({r["entity"] for r in ac_rows}),
+        })
 
     return {
         "contract": CONTRACT,
@@ -294,11 +332,13 @@ def multi_horizon_from_frames(
         },
         "horizons": list(HORIZONS),
         "horizon_summary": horizon_summary,
+        "longitudinal_findings": longitudinal_findings,
         "pit_stock_panel_summary": pit_summary,
         "entity_horizon_records": records,
         "limitations": [
             "Variance ratio z-stats assume homoscedastic increments; volatility clustering widens true finite-sample variance.",
-            "pit_v4 spans ~1.25 years pre-holdout (<10 non-overlapping 63-session quarters), so quarterly stock inference is marked insufficient.",
+            "pit_v4 spans ~1.25 years pre-holdout (<10 non-overlapping 63s/126s/252s windows), so quarterly and longer single-stock inference is marked insufficient.",
+            "Semi-annual (126s) and annual (252s) statistics come from 18 years of pre-holdout sandbox_v1 history (~35 and ~17 non-overlapping windows) and carry wider uncertainty than daily samples.",
             "Descriptive multi-horizon empirical properties; not directional investment advice.",
         ],
     }

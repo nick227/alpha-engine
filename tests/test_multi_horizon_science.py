@@ -56,12 +56,15 @@ def test_multi_horizon_holdout_invariance_vr_and_pit_sufficiency() -> None:
 
     assert res1["contract"] == MH.CONTRACT
     assert res1["governance"]["holdout_used"] is False
-    assert [x["horizon_sessions"] for x in res1["horizon_summary"]] == [1, 5, 21, 63]
+    assert [x["horizon_sessions"] for x in res1["horizon_summary"]] == [1, 5, 21, 63, 126, 252]
+    assert len(res1["longitudinal_findings"]) == 4
 
-    # Verify pit_v4 63s flagged insufficient (<10 quarters in ~320 sessions)
+    # Verify pit_v4 63s/126s/252s flagged insufficient (<10 windows in ~320 sessions)
     pit_by_h = {x["horizon_sessions"]: x for x in res1["pit_stock_panel_summary"]}
     assert pit_by_h[1]["sample_sufficiency"] == "sufficient"
     assert pit_by_h[63]["sample_sufficiency"] == "insufficient_independent_episodes"
+    assert pit_by_h[126]["sample_sufficiency"] == "insufficient_independent_episodes"
+    assert pit_by_h[252]["sample_sufficiency"] == "insufficient_independent_episodes"
 
     # Backward-compatible lab.py targets extended
     for t in ("range_1s", "range_5s", "range_21s", "range_63s", "rank_5s", "rank_21s", "bigmove_5s"):
@@ -76,7 +79,10 @@ def test_packaged_multi_horizon_artifact_and_http_route(tmp_path: Path, monkeypa
     assert loaded["status"] == "available"
     assert loaded["governance"]["holdout_used"] is False
     assert loaded["governance"]["agent_holdout_access"] == "forbidden"
-    assert len(loaded["horizon_summary"]) == 4
+    assert len(loaded["horizon_summary"]) == 6
+    by_h = {x["horizon_sessions"]: x for x in loaded["horizon_summary"]}
+    assert by_h[126]["entities_evaluated"] >= 10
+    assert by_h[252]["entities_evaluated"] >= 10
 
     from app.db.repository import AlphaRepository
     from app.internal_read_v1.app import app
@@ -97,4 +103,12 @@ def test_packaged_multi_horizon_artifact_and_http_route(tmp_path: Path, monkeypa
         assert r_ok.status_code == 200
         recs = r_ok.json()["entity_horizon_records"]
         assert recs and all(r["horizon_sessions"] == 63 and r["asset_class"] == "equity_index" for r in recs)
+        r_252 = client.get(
+            "/api/research/horizons",
+            headers={"X-Internal-Key": "mh-key"},
+            params={"horizon": 252, "asset_class": "equity_index"},
+        )
+        assert r_252.status_code == 200
+        recs252 = r_252.json()["entity_horizon_records"]
+        assert recs252 and all(r["horizon_sessions"] == 252 and r["sample_sufficiency"] == "sufficient" for r in recs252)
         assert client.get("/api/research/horizons", headers={"X-Internal-Key": "mh-key"}, params={"horizon": 10}).status_code == 422
