@@ -18,6 +18,7 @@ from app.research import base_rates as BR
 from app.research import discovery_engine as DE
 from app.research import findings as FI
 from app.research import fundamentals as FN
+from app.research import industry_research as IR
 from app.research import knowledge_registry as KR
 from app.research import lab_rules as LR
 from app.research import macro_intelligence as MI
@@ -87,7 +88,7 @@ def build_knowledge_graph(
     datasets_meta = [
         ("dataset:pit_v4", "pit_v4 survivorship-free stock panel", "stock", "1,576 tickers, pre-holdout < 2026-05-28"),
         ("dataset:sandbox_v1", "sandbox_v1 20-year macro & cross-asset panel", "macro", "20 entities 2005-2023, 36m holdout locked"),
-        ("dataset:sec_edgar_xbrl", "SEC EDGAR XBRL discrete filings", "fundamental", "20 core equities indexed strictly by filed date"),
+        ("dataset:sec_edgar_xbrl", "SEC EDGAR XBRL discrete filings", "fundamental", "Expanded S&P 500 equities indexed strictly by filed date"),
         ("dataset:alfred_macro_vintages", "ALFRED first-known macro vintages", "macro", "12 FRED series with available_at < session"),
         ("dataset:live_session_bars", "Canonical forward session_bars", "forward", "Operational forward evaluation tier"),
     ]
@@ -300,7 +301,7 @@ def build_knowledge_graph(
             if f"finding:horizon:{h}s" in nodes:
                 _add_edge(edges, edge_keys, f"finding:horizon:{h}s", q_node, "motivates")
 
-    # 7. MR 5 Fundamental intelligence studies
+    # 7. MR 5 / MR E1 Fundamental & Comparative Industry studies
     fn_data = FN.load_fundamentals(fundamentals_path=fundamentals_path)
     for st in fn_data.get("empirical_studies") or []:
         sid = str(st["id"])
@@ -317,6 +318,26 @@ def build_knowledge_graph(
         )
         _add_edge(edges, edge_keys, f_node, "dataset:sec_edgar_xbrl", "uses_dataset")
         _add_edge(edges, edge_keys, f_node, "dataset:pit_v4", "uses_dataset")
+
+    ir_data = IR.load_industries()
+    for cst in ir_data.get("cross_sector_studies") or []:
+        sid = str(cst["id"])
+        f_node = f"finding:fundamental:{sid}"
+        _add_node(
+            nodes,
+            f_node,
+            node_type="finding",
+            label=str(cst.get("hypothesis") or sid)[:160],
+            family="fundamentals",
+            status=str(cst.get("verdict") or "not_supported"),
+            metrics={
+                "h_statistic": cst.get("h_statistic"),
+                "approx_p_value": cst.get("approx_p_value"),
+                "observations": cst.get("observations"),
+            },
+            source_ref=f"alpha-engine:industry-study:{sid}",
+        )
+        _add_edge(edges, edge_keys, f_node, "dataset:sec_edgar_xbrl", "uses_dataset")
 
     # 8. MR 6 Macro intelligence regime studies (top contrasts)
     mi_data = MI.load_macro_intelligence(macro_path=macro_path)

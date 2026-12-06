@@ -832,6 +832,7 @@ def api_research_horizons(
 @router.get("/research/fundamentals")
 def api_research_fundamentals(
     ticker: str | None = None,
+    sector: str | None = None,
     as_of: str | None = None,
     include_history: bool = False,
 ) -> dict[str, Any]:
@@ -840,7 +841,23 @@ def api_research_fundamentals(
     from app.research.fundamentals import load_fundamentals
 
     try:
-        return load_fundamentals(ticker=ticker, as_of=as_of, include_history=include_history)
+        return load_fundamentals(ticker=ticker, sector=sector, as_of=as_of, include_history=include_history)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/research/industries")
+def api_research_industries(
+    sector: str | None = None,
+    tickers: str | None = None,
+    limit: int = 80,
+) -> dict[str, Any]:
+    """Comparative company & sector research built from point-in-time SEC EDGAR filings
+    and pre-holdout post-filing behavior (contract alpha-engine-industry-research/v1)."""
+    from app.research.industry_research import load_industries
+
+    try:
+        return load_industries(sector=sector, tickers=tickers, limit=limit)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
