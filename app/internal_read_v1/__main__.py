@@ -55,23 +55,41 @@ def _preflight_cutover_check() -> None:
             tmp_dir=tmp_dir,
             source_candidate_path=Path(candidate) if candidate else None,
         )
-        success = mgr.run()
+        from app.ops import service_status
+
+        db = os.environ.get("ALPHA_DB_PATH", str(volume_dir / "alpha.db"))
+        service_status.preflight_started(db)
+        try:
+            success = mgr.run()
+        except Exception as exc:  # recorded, then handled exactly like a refused pre-flight
+            service_status.preflight_finished(db, ok=False, detail=f"{type(exc).__name__}: {exc}"[:500])
+            raise
         if not success:
+            service_status.preflight_finished(db, ok=False, detail="compact database cutover failed pre-flight verification")
             print("[alpha-engine] FATAL: Compact database cutover failed pre-flight verification. Refusing to start server.", file=sys.stderr)
             sys.exit(1)
+        service_status.preflight_finished(db, ok=True)
         print("[alpha-engine] Bootstrap pre-flight check complete. Proceeding with service startup.")
 
 
+def _preflight_enabled() -> bool:
+    return os.environ.get("ALPHA_COMPACT_CUTOVER_ENABLED", "").lower() in ("true", "1", "yes")
+
+
 if __name__ == "__main__":
-    _preflight_cutover_check()
+    from app.ops import service_status
+
     host, port = _listen_host(), _listen_port()
+    service_status.begin(os.environ.get("ALPHA_DB_PATH", "data/alpha.db"), preflight_enabled=_preflight_enabled())
+    # Answer 503 "initializing" (not connection refused) while the database is verified and the app loads.
+    responder = service_status.initializing_responder(host, port) if _preflight_enabled() else None
+    try:
+        _preflight_cutover_check()
+        from app.internal_read_v1.app import app as _app  # import while the responder still answers
+    finally:
+        service_status.stop_responder(responder)
     if host == "::":
-        config = uvicorn.Config("app.internal_read_v1.app:app", host=host, port=port, factory=False)
+        config = uvicorn.Config(_app, host=host, port=port, factory=False)
         uvicorn.Server(config).run(sockets=[_dual_stack_socket(port)])
     else:
-        uvicorn.run(
-            "app.internal_read_v1.app:app",
-            host=host,
-            port=port,
-            factory=False,
-        )
+        uvicorn.run(_app, host=host, port=port, factory=False)

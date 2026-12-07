@@ -196,10 +196,45 @@ def _succeeded(rows: list[sqlite3.Row], ok: tuple[str, ...]) -> bool:
     return any(r["state"] in ok for r in rows)
 
 
+def _counts(rec: dict[str, Any]) -> dict[str, Any]:
+    """Compact per-run counts for the session record (alpha-engine-session/v1). Recorded from P1 on;
+    earlier runs only have the fields kept by ``_summarize``."""
+    out: dict[str, Any] = {}
+    tiers = rec.get("tiers")
+    if isinstance(tiers, dict):
+        keys = ("symbols", "fetched", "inserted", "corrected", "unchanged", "missing_count", "failed_requests", "state")
+        out["bars"] = {t: {k: v.get(k) for k in keys if k in v} for t, v in tiers.items() if isinstance(v, dict)}
+    fred = rec.get("fred")
+    if isinstance(fred, dict):
+        rows = [v for v in fred.values() if isinstance(v, dict)]
+        out["macro"] = {"series": len(rows), "written": sum(int(v.get("written") or 0) for v in rows),
+                        "unchanged": sum(int(v.get("unchanged") or 0) for v in rows),
+                        "failed": sorted(k for k, v in fred.items() if isinstance(v, dict) and v.get("state") not in (None, "succeeded"))}
+    for k in ("tickers", "universe", "scored", "method", "source", "forecasts", "evaluated", "excluded",
+              "discovery_scoring", "no_context", "dry_run"):
+        if k in rec:
+            out[k] = len(rec[k]) if k == "tickers" and isinstance(rec[k], list) else rec[k]
+    shadow = rec.get("shadow")
+    if isinstance(shadow, dict):
+        out["shadow"] = {k: shadow.get(k) for k in ("forecasts", "persisted", "state")}
+    bt = rec.get("backtest")
+    if isinstance(bt, dict):
+        out["backtest"] = {h: {k: v.get(k) for k in ("forecasts", "coverage80", "coverage50", "mean_width80_pct")}
+                           for h, v in bt.items() if isinstance(v, dict)}
+    by = rec.get("by_strategy")
+    if isinstance(by, dict):
+        out["by_strategy"] = by
+    return out
+
+
 def _summarize(rec: dict[str, Any]) -> dict[str, Any]:
     keep = ("state", "reason", "detail", "error", "as_of_date", "feature_session", "strategies", "predictions",
             "persisted", "outcomes", "consensus", "freshness", "budget", "errors", "skipped_strategies", "run_id")
-    return {k: rec[k] for k in keep if k in rec}
+    out = {k: rec[k] for k in keep if k in rec}
+    counts = _counts(rec)
+    if counts:
+        out["counts"] = counts
+    return out
 
 
 def run_due(db: str, *, now: datetime | None = None, stages: tuple[Stage, ...] = STAGES) -> dict[str, Any]:
