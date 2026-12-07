@@ -127,6 +127,20 @@ def _plain_dossier_summary(
     return lines
 
 
+def _kind(sym: str) -> str:
+    """Security kind from the canonical registry identity (ETFs with price ranges are not companies)."""
+    from app.securities.registry import identity_config
+
+    return identity_config()["kinds"].get(sym, ("company", ""))[0]
+
+
+def _etf_name(sym: str) -> str | None:
+    from app.securities.registry import identity_config
+
+    hit = identity_config()["kinds"].get(sym)
+    return hit[1] if hit else None
+
+
 def list_stock_directory(conn: sqlite3.Connection | None) -> dict[str, Any]:
     """Lightweight searchable directory of all covered equities."""
     fn_all = FN.load_fundamentals(include_history=False)
@@ -148,6 +162,7 @@ def list_stock_directory(conn: sqlite3.Connection | None) -> dict[str, Any]:
         ind_row = ind_by_sym.get(sym) or {}
         entries.append({
             "ticker": sym,
+            "kind": _kind(sym),
             "name": comp.get("name") or sym,
             "sector": comp.get("sector"),
             "industry": comp.get("industry"),
@@ -166,7 +181,8 @@ def list_stock_directory(conn: sqlite3.Connection | None) -> dict[str, Any]:
         meta = FN.COMPANY_METADATA.get(sym) or {}
         entries.append({
             "ticker": sym,
-            "name": meta.get("name") or sym,
+            "kind": _kind(sym),
+            "name": meta.get("name") or _etf_name(sym) or sym,
             "sector": meta.get("sector"),
             "industry": meta.get("industry"),
             "latest_filed": None,
@@ -193,6 +209,7 @@ def list_stock_directory(conn: sqlite3.Connection | None) -> dict[str, Any]:
             "total_stocks": len(entries),
             "with_fundamentals": sum(1 for e in entries if e["filings_count"] > 0),
             "with_live_range": sum(1 for e in entries if e["has_live_range"]),
+            "by_kind": {k: sum(1 for e in entries if e["kind"] == k) for k in sorted({e["kind"] for e in entries})},
         },
         "stocks": entries,
     })

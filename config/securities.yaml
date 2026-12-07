@@ -1,0 +1,179 @@
+# Canonical security identity (alpha-engine-securities/v1).
+# Alpha Engine owns identity and research coverage; Trading Platform owns tradability.
+# Companies with SEC fundamentals take name/sector/industry from app/research/fundamentals.py (COMPANY_METADATA);
+# this file holds identity that has no other source. Sectors use GICS names.
+# Canonical symbol: upper case, '.' and '/' become '-' (BRK.B -> BRK-B). Aliases below resolve to it.
+
+aliases:
+  BRK-B: [BRK.B, BRK/B, BRKB]
+  BF-B: [BF.B, BF/B, BFB]
+
+# Non-company securities. Kinds: etf, index, future, crypto.
+etfs:
+  DIA: "SPDR Dow Jones ETF"
+  EWL: "iShares MSCI Switzerland ETF"
+  GLD: "SPDR Gold Shares"
+  HYG: "iShares High Yield Corporate Bond ETF"
+  IWD: "iShares Russell 1000 Value ETF"
+  IWM: "iShares Russell 2000 ETF"
+  LQD: "iShares Investment Grade Corporate Bond ETF"
+  QQQ: "Invesco QQQ Trust"
+  SPY: "SPDR S&P 500 ETF"
+  TLT: "iShares 20+ Year Treasury Bond ETF"
+  UVXY: "ProShares Ultra VIX Short-Term Futures ETF"
+  VIXY: "ProShares VIX Short-Term Futures ETF"
+  VNQ: "Vanguard Real Estate ETF"
+  VXUS: "Vanguard Total International Stock ETF"
+  XLB: "Materials Select Sector SPDR"
+  XLC: "Communication Services Select Sector SPDR"
+  XLE: "Energy Select Sector SPDR"
+  XLF: "Financial Select Sector SPDR"
+  XLI: "Industrial Select Sector SPDR"
+  XLK: "Technology Select Sector SPDR"
+  XLP: "Consumer Staples Select Sector SPDR"
+  XLRE: "Real Estate Select Sector SPDR"
+  XLU: "Utilities Select Sector SPDR"
+  XLV: "Health Care Select Sector SPDR"
+  XLY: "Consumer Discretionary Select Sector SPDR"
+indices:
+  ^VIX: "CBOE Volatility Index"
+  ^VIX3M: "CBOE 3-Month Volatility Index"
+  ^GSPC: "S&P 500 Index"
+  ^IXIC: "Nasdaq Composite Index"
+  ^TNX: "10-Year Treasury Yield Index"
+  DX-Y.NYB: "US Dollar Index"
+futures:
+  CL=F: "WTI Crude Oil Futures"
+  GC=F: "Gold Futures"
+crypto:
+  BTC-USD: "Bitcoin"
+  ETH-USD: "Ether"
+
+# Companies without SEC fundamentals metadata (core monitoring list).
+companies:
+  APPF: {name: "AppFolio Inc.", sector: "Technology", industry: "Property Management SaaS"}
+  ATRC: {name: "AtriCure Inc.", sector: "Health Care", industry: "Cardiac Surgical Devices"}
+  BRBR: {name: "BellRing Brands", sector: "Consumer Staples", industry: "Protein & Active Nutrition"}
+  BRK-B: {name: "Berkshire Hathaway", sector: "Financials", industry: "Diversified Conglomerate & Insurance"}
+  BXC: {name: "BlueLinx Holdings", sector: "Industrials", industry: "Building Products Distribution"}
+  CVLT: {name: "Commvault Systems", sector: "Technology", industry: "Cyber Resilience & Data Protection"}
+  DEI: {name: "Douglas Emmett", sector: "Real Estate", industry: "Office & Multifamily REIT"}
+  EEFT: {name: "Euronet Worldwide", sector: "Financials", industry: "Cross-Border Payments"}
+  EPC: {name: "Edgewell Personal Care", sector: "Consumer Staples", industry: "Personal Care Products"}
+  FDS: {name: "FactSet Research Systems", sector: "Financials", industry: "Financial Data & Analytics"}
+  FSV: {name: "FirstService Corp.", sector: "Industrials", industry: "Property & Essential Services"}
+  GDDY: {name: "GoDaddy Inc.", sector: "Technology", industry: "Cloud Domains & SMB Commerce"}
+  HOG: {name: "Harley-Davidson", sector: "Consumer Discretionary", industry: "Motorcycles & Powersports"}
+  INFY: {name: "Infosys Ltd.", sector: "Technology", industry: "Digital & IT Services"}
+  IPAR: {name: "Interparfums Inc.", sector: "Materials", industry: "Specialty Fragrance & Ingredients"}
+  ITRI: {name: "Itron Inc.", sector: "Technology", industry: "Grid & Smart Metering Tech"}
+  LRN: {name: "Stride Inc.", sector: "Consumer Discretionary", industry: "Digital Education Services"}
+  MAT: {name: "Mattel Inc.", sector: "Consumer Discretionary", industry: "Toys & Consumer Brands"}
+  MMC: {name: "Marsh & McLennan", sector: "Financials", industry: "Insurance Brokerage & Consulting"}
+  MMYT: {name: "MakeMyTrip Ltd.", sector: "Consumer Discretionary", industry: "Online Travel Platform"}
+  PFSI: {name: "PennyMac Financial Services", sector: "Financials", industry: "Mortgage Origination & Servicing"}
+  PGNY: {name: "Progyny Inc.", sector: "Health Care", industry: "Specialty Health Benefits"}
+  PLNT: {name: "Planet Fitness", sector: "Consumer Discretionary", industry: "Fitness Centers"}
+  POOL: {name: "Pool Corp.", sector: "Consumer Discretionary", industry: "Outdoor Living & Pool Distribution"}
+  QFIN: {name: "Qifu Technology", sector: "Financials", industry: "Credit Tech Platform"}
+  QTWO: {name: "Q2 Holdings", sector: "Technology", industry: "Digital Banking Software"}
+  RACE: {name: "Ferrari N.V.", sector: "Consumer Discretionary", industry: "Luxury Performance Automobiles"}
+  SFM: {name: "Sprouts Farmers Market", sector: "Consumer Staples", industry: "Specialty Natural Grocery"}
+  SPSC: {name: "SPS Commerce", sector: "Technology", industry: "Retail Supply Chain Cloud"}
+  TCOM: {name: "Trip.com Group", sector: "Consumer Discretionary", industry: "Global Travel Services"}
+  TIPT: {name: "Tiptree Inc.", sector: "Financials", industry: "Specialty Insurance"}
+  USPH: {name: "U.S. Physical Therapy", sector: "Health Care", industry: "Outpatient Rehabilitation"}
+  VRRM: {name: "Verra Mobility", sector: "Technology", industry: "Smart Mobility & Toll Tech"}
+
+# SEC issuer CIK per company security. Share classes of one issuer share a CIK (GOOGL, GOOG) but stay separate securities.
+issuers:
+  AAPL: "0000320193"
+  ABBV: "0001551152"
+  ABT: "0000001800"
+  ACN: "0001467373"
+  ADBE: "0000796343"
+  AMAT: "0000006951"
+  AMD: "0000002488"
+  AMGN: "0000318154"
+  AMT: "0001053507"
+  AMZN: "0001018724"
+  APD: "0000002969"
+  BA: "0000012927"
+  BAC: "0000070858"
+  BKNG: "0001075531"
+  BLK: "0001364742"
+  BMY: "0000014272"
+  BRK-B: "0001067983"
+  C: "0000831001"
+  CAT: "0000018230"
+  CHTR: "0001091667"
+  CL: "0000021665"
+  CME: "0001156375"
+  COST: "0000909832"
+  CRM: "0001108524"
+  CSCO: "0000858877"
+  CVX: "0000093410"
+  DE: "0000315189"
+  DELL: "0001571996"
+  DHR: "0000313616"
+  DIS: "0001744489"
+  DUK: "0001326160"
+  EOG: "0000821189"
+  EQIX: "0001101239"
+  ETN: "0001551182"
+  GE: "0000040545"
+  GOOG: "0001652044"
+  GOOGL: "0001652044"
+  GS: "0000886982"
+  HD: "0000354950"
+  HON: "0000773840"
+  IBM: "0000051143"
+  ICE: "0001571949"
+  INTC: "0000050863"
+  INTU: "0000896878"
+  ISRG: "0001035267"
+  JNJ: "0000200406"
+  JPM: "0000019617"
+  KO: "0000021344"
+  LIN: "0001707925"
+  LLY: "0000059478"
+  LMT: "0000936468"
+  MA: "0001141391"
+  MCD: "0000063908"
+  META: "0001326801"
+  MRK: "0000310158"
+  MS: "0000895421"
+  MSFT: "0000789019"
+  NEE: "0000753308"
+  NFLX: "0001065280"
+  NKE: "0000320187"
+  NOW: "0001373715"
+  NVDA: "0001045810"
+  ORCL: "0001341439"
+  PEP: "0000077476"
+  PG: "0000080424"
+  PGR: "0000080661"
+  PLD: "0001045609"
+  PM: "0001413329"
+  QCOM: "0000804328"
+  REGN: "0000872589"
+  RTX: "0000101829"
+  SCHW: "0000316709"
+  SHW: "0000089800"
+  SLB: "0000087347"
+  SMCI: "0001375365"
+  SO: "0000092122"
+  SPGI: "0000064040"
+  SYK: "0000310764"
+  TJX: "0000109198"
+  TMO: "0000097745"
+  TSLA: "0001318605"
+  TXN: "0000097476"
+  UNH: "0000731766"
+  V: "0001403161"
+  VRTX: "0000875320"
+  WFC: "0000072971"
+  WM: "0000823768"
+  WMT: "0000104169"
+  XOM: "0000034088"
+  ZTS: "0001555280"
