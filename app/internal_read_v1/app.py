@@ -781,6 +781,9 @@ async def _lifespan(app: FastAPI):
         lifecycle.start()  # includes the market-data stage; the standalone scheduler stays off
     elif market_data.is_enabled():
         market_data.start()
+    from app.ops import service_status
+
+    service_status.mark_ready(db)
     try:
         yield
     finally:
@@ -885,14 +888,45 @@ def health(request: Request) -> dict[str, Any]:
     except Exception:
         pass
 
+    db_file = str(os.environ.get(_ENV_DB, "data/alpha.db"))
     return {
         "status": "ok" if ok else "degraded",
-        "db_path": str(os.environ.get(_ENV_DB, "data/alpha.db")),
+        "db_path": db_file,
         "latest_bar_date": latest_bar_date,
+        "service": _service_summary(db_file),
+        "lifecycle": _lifecycle_summary(db_file),
+        # Legacy daily pipeline (off in production): reported for compatibility, not engine health.
         "pipeline_last_status": pipeline_status,
         "pipeline_gate": pipeline_gate,
-        "live_bars": _live_bars_summary(str(os.environ.get(_ENV_DB, "data/alpha.db"))),
+        "pipeline_scope": "legacy_pipeline",
+        "live_bars": _live_bars_summary(db_file),
     }
+
+
+def _service_summary(db_file: str) -> dict[str, Any]:
+    from app.sessions.record import service
+
+    try:
+        return service(db_file)
+    except Exception as exc:
+        return {"state": "unknown", "error": str(exc)[:200]}
+
+
+def _lifecycle_summary(db_file: str) -> dict[str, Any] | None:
+    """Latest session status from the session record (alpha-engine-session/v1)."""
+    from app.sessions.record import list_sessions, open_ro
+
+    try:
+        conn = open_ro(db_file)
+        try:
+            s = list_sessions(conn, limit=1, db=db_file)
+        finally:
+            conn.close()
+    except Exception as exc:
+        return {"status": "unavailable", "error": str(exc)[:200]}
+    top = s["sessions"][0] if s["sessions"] else None
+    return {"latest_session": s["latest_session"], "status": top["status"] if top else None,
+            "reasons": top["reasons"] if top else [], "source": "/api/sessions/latest"}
 
 
 def _live_bars_summary(db_file: str) -> dict[str, Any] | None:
