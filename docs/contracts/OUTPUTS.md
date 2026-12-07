@@ -96,7 +96,7 @@ Existing `alpha-engine:<kind>:…` references stay resolvable for records alread
 | `alpha-engine-session/v1` | Session record: stages, run days, outputs produced with counts, provenance and run ids, failures, freshness, service initialization. The engine-health source (`/api/sessions`, spec in `SESSIONS.md`); supersedes `/api/predictions/runs/latest` | P1 (delivered) |
 | `alpha-engine-models/v1` | Every calculation method with status, universe, horizons and its promotion record | P1 (from this inventory plus promotion records) |
 | `alpha-engine-validation/v1` | Forward evaluation and backtest per model × horizon, with the §5 metrics | P1 (existing data), extended through P7 |
-| `alpha-engine-securities/v1` | Canonical identity (symbol, aliases, kind, sector, CIK) and research coverage per symbol, with capability freshness | P2 |
+| `alpha-engine-securities/v1` | Canonical identity (symbol, aliases, kind, name, sector, issuer CIK) and per-security coverage: history, latest observation, calculations, fundamentals, research, monitoring, directory listing (`/api/securities`, spec in `SECURITIES.md`) | P2 (delivered) |
 | `alpha-engine-research-artifacts/v1` | Build manifest: code sha, input watermarks, data-through, study periods, checksums, count definitions | P6 |
 
 **Existing per-output contracts** in this folder (fundamentals, analogs, macro, multi-horizon, discoveries, records,

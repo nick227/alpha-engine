@@ -395,6 +395,8 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_sessions", "GET", "/api/sessions", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_sessions_latest", "GET", "/api/sessions/latest", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_session", "GET", "/api/sessions/{session}", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_securities", "GET", "/api/securities", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_security", "GET", "/api/securities/{symbol}", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_summary", "GET", "/api/console/summary", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_forecasts", "GET", "/api/console/forecasts", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_research_data_processes", "GET", "/api/research-data/processes", "api_smoke", "minimal_empty", "allowed", "normal"),

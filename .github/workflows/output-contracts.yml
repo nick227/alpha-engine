@@ -11,4 +11,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_output_catalog.py tests/test_session_record.py tests/test_internal_read_api_inventory.py tests/test_health_pipeline_status.py
+      - run: python -m pytest -q tests/test_output_catalog.py tests/test_session_record.py tests/test_security_registry.py tests/test_internal_read_api_inventory.py tests/test_health_pipeline_status.py

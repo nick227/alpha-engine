@@ -300,12 +300,13 @@ OUTPUTS: tuple[Output, ...] = (
         "Names, sectors and listing details per symbol, the market-data core list, and the coverage Trading Platform requests.",
         "vintage", "lifecycle:market_data", "symbols with metadata; core symbols; requested symbols",
         storage=("ticker_metadata", "market_data_coverage"),
-        endpoints=("/api/company/{ticker}", "/api/tickers", "/api/market-data/core", "/api/market-data/coverage"),
+        endpoints=("/api/company/{ticker}", "/api/tickers", "/api/market-data/core", "/api/market-data/coverage",
+                   "/api/securities", "/api/securities/{symbol}"),
         consumers=(
             _c("server/src/jobs/marketDataJob.js", "application", "core list and coverage push"),
             _c("server/src/routes/marketRoutes.js", "display", "names and ticker search"),
         ),
-        notes="Precursor of the canonical security registry (alpha-engine-securities/v1, P2).",
+        notes="Canonical identity and coverage: /api/securities (alpha-engine-securities/v1, config/securities.yaml).",
     ),
     # ── Findings ────────────────────────────────────────────────────────────────────────────────
     Output(
