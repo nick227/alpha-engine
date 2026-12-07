@@ -88,3 +88,20 @@ Every count names its source:
   | Connection refused | Process down or restarting |
   | 503 initializing | Starting up |
   | 200 | Ready |
+
+## Readiness (P4)
+
+`readiness` in a session record says, per output, whether it is available for that session. It is derived from the
+output's `schedule` in the inventory:
+
+| Schedule | State |
+|---|---|
+| `lifecycle:<stage>` | `ready` when the stage succeeded for the session; `pending` (with the dependency it waits for) or `failed` (with the reason) otherwise |
+| `live_bars` | `ready` when rows exist for the session |
+| `on_request` | `on_request` once its source stage succeeded (`market_regime` and `expectation_grades` need `market_data`) |
+| `research_build` | `artifact`: not bound to a session; `build_generated_at` gives the build date |
+| other (publisher) | `not_tracked`: produced by a separate service |
+
+- **What is covered:** legacy and internal outputs are omitted. `summary` lists the outputs by state.
+- **Consumers own requirements:** each consumer decides which outputs it requires. For example, Trading Platform's
+  research workflows gate on their declared requirements. Alpha Engine only states availability.
