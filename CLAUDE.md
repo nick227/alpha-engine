@@ -25,10 +25,14 @@ otherwise.
   5. `evaluation`
 
   It is logged in the `research_runs` table, with stage status files under `/data/*-status.json`.
+  The session record (`app/sessions/record.py`, `GET /api/sessions`, spec `docs/contracts/SESSIONS.md`) is the
+  engine-health source; the legacy run-health endpoints are deprecated.
 - **Live bars:** `app/jobs/live_bars.py`, 22:00 UTC, for the live-bars tickers.
 - **Research publisher** (separate Railway cron service, every 30 min): `app/research_publication/worker.py`.
 - **Off in production:** the legacy daily pipeline and scheduler (`ALPHA_PIPELINE_ENABLED=false`). Rankings,
   recommendations, consensus and ML models are **legacy** outputs (see the inventory). Don't build on them.
+- **Startup:** the cutover pre-flight verifies the database before serving (minutes). The port answers
+  503 `initializing` meanwhile (`app/ops/service_status.py`).
 
 ## Research archive
 - **Where it lives:** `app/research/findings_data/*.json` is built locally from the research warehouse

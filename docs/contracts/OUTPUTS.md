@@ -93,7 +93,7 @@ Existing `alpha-engine:<kind>:…` references stay resolvable for records alread
 | Contract | Purpose | Delivered |
 |---|---|---|
 | `alpha-engine-outputs/v1` | This inventory (`GET /api/outputs`) | P0 |
-| `alpha-engine-session/v1` | Session record: stages, outputs produced with counts and run ids, failures, freshness by tier, `ready_for` signals. The only health source; replaces `/api/predictions/runs/latest` | P1 |
+| `alpha-engine-session/v1` | Session record: stages, run days, outputs produced with counts, provenance and run ids, failures, freshness, service initialization. The engine-health source (`/api/sessions`, spec in `SESSIONS.md`); supersedes `/api/predictions/runs/latest` | P1 (delivered) |
 | `alpha-engine-models/v1` | Every calculation method with status, universe, horizons and its promotion record | P1 (from this inventory plus promotion records) |
 | `alpha-engine-validation/v1` | Forward evaluation and backtest per model × horizon, with the §5 metrics | P1 (existing data), extended through P7 |
 | `alpha-engine-securities/v1` | Canonical identity (symbol, aliases, kind, sector, CIK) and research coverage per symbol, with capability freshness | P2 |

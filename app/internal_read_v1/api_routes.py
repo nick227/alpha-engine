@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -409,10 +410,21 @@ def api_system_heartbeat(request: Request, tenant_id: str = "default", limit: in
     return get_system_heartbeat(_svc(request).store.conn, tenant_id=tenant_id, limit=n)
 
 
+# The legacy health endpoints score the retired daily pipeline (rankings, consensus, profiles, ML features),
+# so they report FAIL while every lifecycle stage succeeds. Their values are unchanged (legacy rankings
+# still read them); the response now says what they measure and where engine health is reported.
+LEGACY_HEALTH_NOTE: dict[str, Any] = {
+    "deprecated": True,
+    "scope": "legacy_pipeline",
+    "superseded_by": "/api/sessions/latest",
+    "note": "Measures the retired daily pipeline, not the research lifecycle. Use /api/sessions/latest for engine health.",
+}
+
+
 @router.get("/system/data-health")
 def api_system_data_health(request: Request, tenant_id: str = "default") -> dict[str, Any]:
-    """Single-glance warehouse + pipeline sentinel (for ops cards)."""
-    return build_data_health_compact(_svc(request).store.conn, tenant_id=tenant_id)
+    """Legacy pipeline data health. Superseded by the session record (/api/sessions/latest)."""
+    return {**build_data_health_compact(_svc(request).store.conn, tenant_id=tenant_id), **LEGACY_HEALTH_NOTE}
 
 
 @router.get("/predictions/runs/latest")
@@ -422,7 +434,7 @@ def api_prediction_runs_latest(
     out = get_prediction_run_latest(_svc(request).store.conn, tenant_id=tenant_id, timeframe=timeframe)
     if out is None:
         raise HTTPException(status_code=404, detail="no prediction runs")
-    return out
+    return {**out, **LEGACY_HEALTH_NOTE}
 
 
 @router.get("/predictions/benchmarks/matched")
@@ -1431,6 +1443,60 @@ def api_outputs(family: str | None = None, status: str | None = None) -> dict[st
     if status is not None and not any(status in v for v in STATUSES.values()):
         raise HTTPException(status_code=422, detail="unknown status")
     return catalog(family=family, status=status)
+
+
+def _session_db() -> str:
+    return os.environ.get("ALPHA_DB_PATH", "data/alpha.db")
+
+
+@router.get("/sessions")
+def api_sessions(limit: int = 20, before: str | None = None) -> dict[str, Any]:
+    """alpha-engine-session/v1: recorded market sessions, newest first (``before`` pages back)."""
+    from app.sessions.record import list_sessions, open_ro, valid_session
+
+    if before is not None and not valid_session(before):
+        raise HTTPException(status_code=422, detail="before must be YYYY-MM-DD")
+    db = _session_db()
+    conn = open_ro(db)
+    try:
+        return list_sessions(conn, limit=max(1, min(int(limit), 120)), before=before, db=db)
+    finally:
+        conn.close()
+
+
+@router.get("/sessions/latest")
+def api_session_latest() -> dict[str, Any]:
+    """The newest recorded session (the canonical engine health source)."""
+    from app.sessions.record import list_sessions, open_ro, session_record
+
+    db = _session_db()
+    conn = open_ro(db)
+    try:
+        latest = list_sessions(conn, limit=1, db=db)["latest_session"]
+        rec = session_record(conn, latest, db=db) if latest else None
+    finally:
+        conn.close()
+    if rec is None:
+        raise HTTPException(status_code=404, detail="no recorded sessions")
+    return rec
+
+
+@router.get("/sessions/{session}")
+def api_session(session: str) -> dict[str, Any]:
+    """One market session: stages, run days, calculations, evaluations, freshness, artifacts, service."""
+    from app.sessions.record import open_ro, session_record, valid_session
+
+    if not valid_session(session):
+        raise HTTPException(status_code=422, detail="session must be YYYY-MM-DD")
+    db = _session_db()
+    conn = open_ro(db)
+    try:
+        rec = session_record(conn, session, db=db)
+    finally:
+        conn.close()
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"no lifecycle runs recorded for session {session}")
+    return rec
 
 
 @router.get("/research-data/lifecycle")
