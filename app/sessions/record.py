@@ -466,6 +466,72 @@ def service(db: str | None) -> dict[str, Any]:
             "last_failed_start": service_status.last_failure(db) if db else None}
 
 
+# ── Readiness ──────────────────────────────────────────────────────────────────────────────────────────
+# Outputs computed on request from stored bars: ready once the session's market data succeeded.
+ON_REQUEST_FROM = {"market_regime": "market_data", "expectation_grades": "market_data"}
+READY_STATES = {"ready", "artifact", "on_request"}
+
+
+def _readiness(stages: list[dict[str, Any]], calcs: list[dict[str, Any]], artifacts: dict[str, Any]) -> dict[str, Any]:
+    """Per output: is it available for this session, derived from the inventory schedule.
+
+    ``lifecycle:<stage>`` → the stage's state for the session; ``live_bars`` → stored rows for the session;
+    ``on_request`` → computable once its source stage succeeded; ``research_build`` → an artifact with a build date,
+    not session-bound; ``publisher`` → produced by the separate publisher service (not tracked here).
+    Consumers decide which outputs they require (Trading Platform policy); this only states availability.
+    """
+    from app.contracts.outputs import OUTPUTS
+
+    state_of = {s["stage"]: s for s in stages}
+    calc = {c["output_id"]: c for c in calcs}
+
+    def stage_state(name: str) -> tuple[str, str | None]:
+        st = state_of.get(name)
+        if not st or st["state"] in ("not_run", "pending"):
+            return "pending", f"{name} has not run for this session" + (f" ({st['reason']})" if st and st.get("reason") else "")
+        if st["state"] == OK:
+            return "ready", None
+        if st["state"] == "running":
+            return "pending", f"{name} is running"
+        return "failed", f"{name}: {st['state']}" + (f" ({st['reason']})" if st.get("reason") else "")
+
+    out: dict[str, Any] = {}
+    for o in OUTPUTS:
+        if o.status in ("legacy", "internal"):
+            continue
+        sched = o.schedule or ""
+        if sched.startswith("lifecycle:"):
+            state, reason = stage_state(sched.split(":", 1)[1])
+            source = sched
+        elif sched == "live_bars":
+            prov = (calc.get(o.output_id) or {}).get("provenance")
+            state, reason = ("ready", None) if prov in ("generated", "existing") else ("pending", f"live bars: {prov or 'not recorded'}")
+            source = "live_bars"
+        elif sched == "on_request":
+            base = ON_REQUEST_FROM.get(o.output_id)
+            if base:
+                s2, reason = stage_state(base)
+                state = "on_request" if s2 == "ready" else s2
+                source = f"on_request:{base}"
+            else:
+                state, reason, source = "on_request", None, "on_request"
+        elif sched == "research_build":
+            state, reason, source = "artifact", None, "research_build"
+        else:
+            state, reason, source = "not_tracked", f"produced by {sched or 'another service'}", sched or None
+        out[o.output_id] = {"state": state, "status": o.status, "class": o.cls, "source": source,
+                            **({"reason": reason} if reason else {}),
+                            **({"build_generated_at": artifacts["build"]["generated_at"]} if state == "artifact" else {})}
+    by: dict[str, list[str]] = {}
+    for oid, r in out.items():
+        by.setdefault(r["state"], []).append(oid)
+    return {"legend": {"ready": "produced for this session", "on_request": "computable now from this session's data",
+                       "artifact": "research build output, not session-bound (see build_generated_at)",
+                       "pending": "not yet produced for this session", "failed": "its stage failed for this session",
+                       "not_tracked": "produced by a separate service"},
+            "summary": {k: sorted(v) for k, v in sorted(by.items())}, "outputs": out}
+
+
 # ── Public API ─────────────────────────────────────────────────────────────────────────────────────────
 def _by_session(conn: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -548,7 +614,8 @@ def session_record(conn: sqlite3.Connection, session: str, *, db: str | None = N
                                            "discovery_outcomes_scored")},
         },
         "freshness": _freshness(conn, session, ok_rows.get("market_data"), recorded),
-        "artifacts": _artifacts(),
+        "artifacts": (artifacts := _artifacts()),
+        "readiness": _readiness(stages, calcs, artifacts),
         "service": service(db),
         "provenance_legend": {
             "generated": "written by this session's run", "existing": "stored for the session by an earlier run",

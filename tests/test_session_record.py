@@ -275,3 +275,31 @@ def test_initializing_responder_answers_503(tmp_path):
         assert body["status"] == "initializing" and body["phase"] == "preflight"
     finally:
         service_status.stop_responder(server)
+
+
+def test_readiness_per_output_follows_the_inventory_schedule(db):
+    r = _rec(db, THU)["readiness"]
+    o = r["outputs"]
+    assert o["daily_bars"]["state"] == "ready" and o["daily_bars"]["source"] == "lifecycle:market_data"
+    assert o["price_range"]["state"] == "ready" and o["strategy_forward_evaluation"]["state"] == "ready"
+    assert o["market_regime"]["state"] == "on_request" and o["market_regime"]["source"] == "on_request:market_data"
+    assert o["base_rate_table"]["state"] == "artifact" and "build_generated_at" in o["base_rate_table"]
+    assert o["directional_hypotheses"]["state"] == "artifact"
+    assert o["research_publication"]["state"] == "not_tracked"
+    assert "rankings" not in o and "features" not in o  # legacy and internal outputs are not offered
+    assert "price_range" in r["summary"]["ready"]
+
+
+def test_readiness_reports_pending_and_failed_with_reasons(tmp_path):
+    db = _db(tmp_path)
+    conn = sqlite3.connect(db)
+    _run(conn, "market_data", FRI, FRI)
+    _run(conn, "discovery", FRI, FRI)
+    _run(conn, "predictions", FRI, FRI)
+    _run(conn, "ranges", FRI, FRI, state="failed", summary={"state": "failed", "error": "model file missing"})
+    conn.commit()
+    conn.close()
+    o = _rec(db, FRI)["readiness"]["outputs"]
+    assert o["daily_bars"]["state"] == "ready" and o["market_regime"]["state"] == "on_request"
+    assert o["price_range"]["state"] == "failed" and "model file missing" in o["price_range"]["reason"]
+    assert o["strategy_forward_evaluation"]["state"] == "pending" and "needs" in o["strategy_forward_evaluation"]["reason"]
