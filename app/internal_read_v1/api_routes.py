@@ -911,6 +911,34 @@ def api_research_synthesis_detail(synthesis_id: str) -> dict[str, Any]:
     return out
 
 
+@router.get("/securities")
+def api_securities(
+    request: Request, scope: str = "registry", kind: str | None = None, listed: bool | None = None,
+    monitored: bool | None = None, q: str | None = None, limit: int = 200, offset: int = 0,
+) -> dict[str, Any]:
+    """alpha-engine-securities/v1: canonical identity and per-security coverage. ``scope=observed`` adds every
+    symbol with stored bars. Directory listing, monitoring and (Trading Platform) tradability are independent."""
+    from app.securities.registry import KINDS, list_securities
+
+    if scope not in ("registry", "observed"):
+        raise HTTPException(status_code=422, detail="scope must be registry or observed")
+    if kind is not None and kind not in KINDS:
+        raise HTTPException(status_code=422, detail=f"kind must be one of {list(KINDS)}")
+    return list_securities(_svc(request).store.conn, scope=scope, kind=kind, listed=listed, monitored=monitored,
+                           q=q, limit=max(1, min(int(limit), 1000)), offset=max(0, int(offset)))
+
+
+@router.get("/securities/{symbol}")
+def api_security(request: Request, symbol: str) -> dict[str, Any]:
+    """One security by any spelling (aliases such as BRK.B or BRKB resolve to BRK-B)."""
+    from app.securities.registry import get_security
+
+    rec = get_security(_svc(request).store.conn, symbol)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"unknown security {symbol}")
+    return rec
+
+
 @router.get("/research/stocks")
 def api_research_stocks(request: Request) -> dict[str, Any]:
     """Directory of covered companies combining SEC fundamentals, sector peers, and live price ranges

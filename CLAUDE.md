@@ -40,6 +40,11 @@ otherwise.
   shipped with deploys.
 - **Holdout:** locked from 2026-05-28; agents may not access it.
 
+## Securities
+- Identity (canonical symbol, aliases, kind, names, issuer CIK) lives in `config/securities.yaml` plus the
+  fundamentals metadata; `GET /api/securities` serves identity and coverage (`docs/contracts/SECURITIES.md`).
+  Add new symbols there, not in a new list. Trading Platform owns tradability.
+
 ## Status rules (enforced by tests)
 - **Findings** never feed application decisions.
 - **Shadow and experimental methods** are never consumed by application paths.
