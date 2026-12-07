@@ -295,6 +295,18 @@ OUTPUTS: tuple[Output, ...] = (
         "vintage", "research_build", "series",
         storage=("app/research/findings_data/macro_grading_series.json",), endpoints=("/api/research/grade-checks",),
     ),
+    Output(
+        "security_metadata", "calculation", "reference_dataset", "production", "Security metadata and coverage",
+        "Names, sectors and listing details per symbol, the market-data core list, and the coverage Trading Platform requests.",
+        "vintage", "lifecycle:market_data", "symbols with metadata; core symbols; requested symbols",
+        storage=("ticker_metadata", "market_data_coverage"),
+        endpoints=("/api/company/{ticker}", "/api/tickers", "/api/market-data/core", "/api/market-data/coverage"),
+        consumers=(
+            _c("server/src/jobs/marketDataJob.js", "application", "core list and coverage push"),
+            _c("server/src/routes/marketRoutes.js", "display", "names and ticker search"),
+        ),
+        notes="Precursor of the canonical security registry (alpha-engine-securities/v1, P2).",
+    ),
     # ── Findings ────────────────────────────────────────────────────────────────────────────────
     Output(
         "directional_hypotheses", "finding", "study", "current", "Directional hypotheses",
@@ -415,6 +427,26 @@ OUTPUTS: tuple[Output, ...] = (
         storage=("candidate_queue", "trade_intents"),
         notes="Frozen since 2026-11-19.",
     ),
+    Output(
+        "meta_ranker_experiments", "calculation", "session_calculation", "legacy", "Meta-ranker experiments",
+        "Leaderboards, intents and promotion readiness from the retired meta-ranker experiment.",
+        "as_of_session", "none", "experiment runs and intents",
+        storage=("experiments", "experiment_runs", "experiment_results", "trade_intents"),
+        endpoints=("/api/experiments/leaderboard", "/api/experiments/summary", "/api/experiments/trends",
+                   "/api/experiments/meta-ranker/latest", "/api/experiments/meta-ranker/intents/latest",
+                   "/api/experiments/meta-ranker/intents/replay", "/api/experiments/meta-ranker/promotion-readiness",
+                   "/api/experiments/meta-ranker/strategy-queue-share", "/api/experiments/meta-ranker/alt-data/coverage"),
+    ),
+    Output(
+        "legacy_strategy_performance", "calculation", "session_calculation", "legacy", "Legacy strategy performance",
+        "Strategy catalog, performance, stability, regime performance and admission from the retired pipeline.",
+        "as_of_session", "none", "strategy rows",
+        storage=("strategies", "strategy_performance", "strategy_stability", "regime_performance", "admission_metrics"),
+        endpoints=("/api/strategies/catalog", "/api/strategies/{strategy_id}/performance",
+                   "/api/strategies/{strategy_id}/stability", "/api/performance/regime", "/admission/changes",
+                   "/ticker/{symbol}/performance", "/ticker/{symbol}/why", "/api/engine/calendar"),
+        consumers=(_c("server/src/routes/marketRoutes.js", "display", "admission, performance and calendar proxies"),),
+    ),
 )
 
 DERIVED_VIEWS: tuple[DerivedView, ...] = (
@@ -450,7 +482,58 @@ DERIVED_VIEWS: tuple[DerivedView, ...] = (
         ("strategy_forward_evaluation", "range_forward_coverage", "range_calibration_backtest", "research_publication"),
         (_c("server/src/routes/alphaEngineConsole.js", "admin"),),
     ),
+    DerivedView(
+        "price_views", "Quotes, stats and charts", ("/api/quote/{ticker}", "/api/stats/{ticker}", "/api/history/{ticker}",
+                                                    "/api/candles/{ticker}"),
+        ("daily_bars", "security_metadata"),
+        (_c("server/src/routes/marketRoutes.js", "display", "stock page"),),
+    ),
+    DerivedView(
+        "prediction_views", "Prediction traces and scoreboards",
+        ("/api/predictions/{prediction_id}/trace", "/api/predictions/{prediction_id}/context",
+         "/api/predictions/{prediction_id}/evidence", "/api/predictions/scoreboard", "/api/predictions/benchmarks/matched",
+         "/api/ticker/{symbol}/accuracy", "/api/ticker/{symbol}/attribution"),
+        ("technical_predictions", "strategy_forward_evaluation", "research_publication"),
+        (_c("server/src/routes/researchRoutes.js", "display"), _c("server/src/services/researchTraceService.js", "admin")),
+    ),
+    DerivedView(
+        "research_console", "Research console sections",
+        ("/api/console/brief", "/api/console/foundation", "/api/console/market", "/api/console/events",
+         "/api/console/strategies", "/api/console/consensus"),
+        ("daily_bars", "macro_series", "strategy_forward_evaluation", "technical_predictions", "consensus"),
+        (_c("server/src/routes/alphaEngineConsole.js", "admin"),),
+    ),
+    DerivedView(
+        "session_health", "Lifecycle, freshness and data inventory",
+        ("/api/research-data/lifecycle", "/api/research-data/freshness", "/api/research-data/processes",
+         "/api/research-data/inventory", "/api/research-data/catalog", "/api/research-data/tables/{table}",
+         "/api/research-data/ml-readiness", "/api/system/data-health"),
+        ("daily_bars", "macro_series", "discovery_screens", "technical_predictions", "price_range",
+         "strategy_forward_evaluation"),
+        (_c("server/src/routes/alphaEngineConsole.js", "admin"),),
+    ),
+    DerivedView(
+        "research_build_status", "Research archive build status", ("/api/research/refresh-status",),
+        ("fundamentals", "directional_hypotheses", "discoveries", "syntheses", "contradictions"),
+        (_c(TP_PUBLIC, "display"),),
+    ),
 )
+
+# Endpoints that are not outputs: health, control, ingestion and write paths. Every served path must be
+# claimed by an output, a derived view or this list (tests/test_output_catalog.py).
+OPERATIONAL_ENDPOINTS: dict[str, str] = {
+    "/health": "liveness",
+    "/api/system/heartbeat": "liveness",
+    "/api/outputs": "this inventory",
+    "/api/pipeline/run": "legacy pipeline control (off in production)",
+    "/api/pipeline/scheduler": "legacy pipeline control (off in production)",
+    "/api/pipeline/status": "legacy pipeline control (off in production)",
+    "/api/console/tasks": "console task control",
+    "/api/console/tasks/{task_id}": "console task control",
+    "/api/research/experiments/worker/claim": "commissioned lab worker (signed)",
+    "/api/research/experiments/worker/results": "commissioned lab worker (signed)",
+    "/api/sync/bars": "signed bar-sync worker",
+}
 
 _BY_ID = {o.output_id: o for o in OUTPUTS}
 
@@ -471,4 +554,5 @@ def catalog(*, family: str | None = None, status: str | None = None) -> dict[str
         "count": len(rows),
         "outputs": [o.to_dict() for o in rows],
         "derived_views": [v.to_dict() for v in DERIVED_VIEWS],
+        "operational_endpoints": OPERATIONAL_ENDPOINTS,
     }

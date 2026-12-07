@@ -58,7 +58,16 @@ def test_every_endpoint_is_served():
     paths = _api_paths()
     missing = [(o.output_id, e) for o in O.OUTPUTS for e in o.endpoints if e not in paths]
     missing += [(v.view_id, e) for v in O.DERIVED_VIEWS for e in v.endpoints if e not in paths]
+    missing += [("operational", e) for e in O.OPERATIONAL_ENDPOINTS if e not in paths]
     assert not missing, missing
+
+
+def test_every_served_path_is_declared():
+    """The inventory is complete: no endpoint serves data that is not declared as an output or view."""
+    claimed = {e for o in O.OUTPUTS for e in o.endpoints} | {e for v in O.DERIVED_VIEWS for e in v.endpoints}
+    claimed |= set(O.OPERATIONAL_ENDPOINTS)
+    undeclared = sorted(p for p in _api_paths() if p not in claimed and p not in ("/openapi.json",))
+    assert not undeclared, undeclared
 
 
 def test_every_lifecycle_stage_is_accounted_for():
