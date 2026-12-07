@@ -1421,6 +1421,18 @@ def api_research_data_ml_readiness(tickers: str | None = None) -> dict[str, Any]
     return readiness(db_path(), tickers=wanted)
 
 
+@router.get("/outputs")
+def api_outputs(family: str | None = None, status: str | None = None) -> dict[str, Any]:
+    """alpha-engine-outputs/v1: the calculation inventory (calculations vs findings, status, consumers)."""
+    from app.contracts.outputs import FAMILIES, STATUSES, catalog
+
+    if family is not None and family not in FAMILIES:
+        raise HTTPException(status_code=422, detail=f"family must be one of {list(FAMILIES)}")
+    if status is not None and not any(status in v for v in STATUSES.values()):
+        raise HTTPException(status_code=422, detail="unknown status")
+    return catalog(family=family, status=status)
+
+
 @router.get("/research-data/lifecycle")
 def api_research_data_lifecycle() -> dict[str, Any]:
     """Research lifecycle: latest session completion per stage, recent attempts, storage vs floor."""

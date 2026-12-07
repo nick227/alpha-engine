@@ -1,0 +1,558 @@
+"""The calculation inventory: every output Alpha Engine produces, declared once (alpha-engine-outputs/v1).
+
+Two families, never confused:
+
+* **calculation** - repeated computation per security or per session. It has an observation time
+  (``as_of_session`` or a dataset ``vintage``), can become stale, and may have application consumers.
+* **finding** - the result of an experiment or completed investigation. It has a study period, stays
+  historical evidence (it can be superseded, never stale), and has research consumers only.
+
+Status separates what consumers may rely on from what is only being tried:
+
+* calculation: ``production`` (application consumers may rely on it), ``shadow`` (computed beside
+  production for comparison; never consumed), ``experimental`` (a lab method that happens to run nightly;
+  research context only), ``internal`` (an intermediate no consumer reads), ``legacy`` (producer off,
+  data frozen; pending verified retirement), ``retired``.
+* finding: ``current`` or ``superseded``. Each finding carries its own verdict inside its artifact.
+
+The contract specification is docs/contracts/OUTPUTS.md. Tests (tests/test_output_catalog.py) keep this
+inventory honest against the API router, the lifecycle stages and the packaged research files.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any
+
+CONTRACT = "alpha-engine-outputs/v1"
+
+FAMILIES = ("calculation", "finding")
+CLASSES = {
+    "calculation": ("session_calculation", "forward_evaluation", "reference_dataset"),
+    "finding": ("study", "synthesis"),
+}
+STATUSES = {
+    "calculation": ("production", "shadow", "experimental", "internal", "legacy", "retired"),
+    "finding": ("current", "superseded"),
+}
+TIME_ANCHORS = {
+    "calculation": ("as_of_session", "vintage"),
+    "finding": ("study_period",),
+}
+# How an output is produced. Lifecycle stage names come from app.jobs.research_lifecycle.STAGE_NAMES.
+SCHEDULES = (
+    "lifecycle:market_data", "lifecycle:discovery", "lifecycle:predictions", "lifecycle:ranges",
+    "lifecycle:evaluation", "live_bars", "publisher", "on_request", "research_build", "none",
+)
+# How a Trading Platform consumer uses an output. Only `application` uses may change a simulated decision.
+USES = ("application", "research", "display", "admin")
+
+
+@dataclass(frozen=True)
+class Consumer:
+    module: str  # trading-platform path, relative to the repo root
+    use: str  # one of USES
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Output:
+    output_id: str
+    family: str
+    cls: str
+    status: str
+    title: str
+    produces: str
+    time_anchor: str
+    schedule: str
+    count_definition: str
+    storage: tuple[str, ...] = ()
+    endpoints: tuple[str, ...] = ()
+    method: str | None = None
+    evidence_kind: str | None = None  # forward | backtest, for validation outputs
+    consumers: tuple[Consumer, ...] = ()
+    notes: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["class"] = d.pop("cls")
+        d["consumers"] = [asdict(c) for c in self.consumers]
+        d["storage"] = list(self.storage)
+        d["endpoints"] = list(self.endpoints)
+        return d
+
+
+@dataclass(frozen=True)
+class DerivedView:
+    """A view assembled from outputs. Each section keeps the family and class of its source."""
+
+    view_id: str
+    title: str
+    endpoints: tuple[str, ...]
+    sources: tuple[str, ...]  # output_ids
+    consumers: tuple[Consumer, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["endpoints"] = list(self.endpoints)
+        d["sources"] = list(self.sources)
+        d["consumers"] = [asdict(c) for c in self.consumers]
+        return d
+
+
+def _c(module: str, use: str, note: str = "") -> Consumer:
+    return Consumer(module, use, note)
+
+
+TP_ENGINE = "server/src/clients/engine.js"
+TP_GATEWAY = "server/src/services/ai/evidence/alphaEngineEvidenceGateway.js"
+TP_PUBLIC = "server/src/routes/alphaEnginePublic.js"
+TP_PACK = "server/src/services/researchWorkflows/evidencePack.js"
+TP_LAB = "server/src/services/researchWorkflows/labEvidence.js"
+
+OUTPUTS: tuple[Output, ...] = (
+    # ── Calculations: session ───────────────────────────────────────────────────────────────────
+    Output(
+        "daily_bars", "calculation", "session_calculation", "production", "Daily price bars",
+        "Provider OHLCV per symbol and session, refreshed by tier (active, broad, macro).",
+        "as_of_session", "lifecycle:market_data", "bars = symbols x sessions",
+        storage=("price_bars",), endpoints=("/api/market/daily-bars", "/api/market-data/observations"),
+        consumers=(
+            _c("server/src/execution/providers/InternalSimulatorProvider.js", "application", "fills"),
+            _c("server/src/services/portfolioValuationService.js", "application", "valuation"),
+            _c("server/src/jobs/marketDataJob.js", "application", "LiveQuote observations every 5 min"),
+            _c("server/src/services/ai/stockScreener.js", "research", "AI trader screening"),
+        ),
+    ),
+    Output(
+        "live_bars", "calculation", "session_calculation", "production", "Same-evening bars",
+        "Same-evening refresh of the daily bar for the live-bars tickers.",
+        "as_of_session", "live_bars", "bars written or corrected for the live-bars tickers",
+        storage=("price_bars", "/data/live-bars-status.json"),
+        notes="Writes into price_bars; kept separate because it runs before the lifecycle.",
+    ),
+    Output(
+        "session_close", "calculation", "session_calculation", "production", "Session close",
+        "The completed close of a symbol for a session; the simulation's fill and valuation price.",
+        "as_of_session", "lifecycle:market_data", "one close per symbol and session",
+        storage=("price_bars",), endpoints=("/api/market/session-close",),
+        consumers=(
+            _c("worker/src/broker/simulatedBroker.js", "application", "fills"),
+            _c("server/src/services/simulationService.js", "application"),
+            _c("worker/src/engine/botEngine.js", "application", "rule-bot decisions"),
+        ),
+    ),
+    Output(
+        "simulation_observation", "calculation", "session_calculation", "production", "Simulation observation",
+        "Session open and completion record that releases exchange-clock simulated orders.",
+        "as_of_session", "live_bars", "one observation per symbol and session",
+        storage=("simulation_observations_v1",), endpoints=("/api/market/simulation-observation",),
+        method="daily_session_v1",
+        consumers=(_c("server/src/execution/simulation/ingestion.js", "application", "queued exchange-clock orders"),),
+    ),
+    Output(
+        "market_regime", "calculation", "session_calculation", "production", "Market regime",
+        "risk_on / risk_off from the close against its 20- and 200-session moving averages.",
+        "as_of_session", "on_request", "one regime per symbol and session",
+        storage=(), endpoints=("/api/regime/{ticker}", "/api/regime/{ticker}/history"), method="regime/sma-v1",
+        consumers=(
+            _c("server/src/jobs/regimeSnapshotJob.js", "application", "MarketRegime -> worker risk gate (SPY)"),
+            _c("worker/src/engine/botEngine.js", "application", "trend filter rule"),
+            _c(TP_GATEWAY, "research", "readMarketRegime"),
+        ),
+        notes="TP snapshots at 21:15 UTC, before the lifecycle ingests the session, so its copy lags one session.",
+    ),
+    Output(
+        "price_range", "calculation", "session_calculation", "production", "Price range",
+        "50% and 80% ranges of the close 5 and 21 sessions ahead, from volatility-scaled calibrated quantiles.",
+        "as_of_session", "lifecycle:ranges", "forecasts = tickers x horizons (5, 21)",
+        storage=("price_range_forecasts",), method="price_range/v2",
+        endpoints=("/api/research/stocks/{ticker}/dossier", "/api/market/research-context", "/api/portfolio/risk"),
+        consumers=(
+            _c(TP_PUBLIC, "display", "stock page band, /alpha-engine"),
+            _c(TP_PACK, "research", "range text with base rates"),
+            _c("server/src/services/ai/evidence/alphaEngineForecastEvidence.js", "research"),
+        ),
+        notes="Equities only (139 on 2026-12-04); ETFs, including SPY and QQQ, have no production range.",
+    ),
+    Output(
+        "price_range_etf_shadow", "calculation", "session_calculation", "shadow", "Price range, ETF variant",
+        "Range variant for ETFs, computed beside production for comparison.",
+        "as_of_session", "lifecycle:ranges", "forecasts = ETFs x horizons (5, 21)",
+        storage=("price_range_forecasts",), method="price_range/v2-etf-shadow/v1",
+    ),
+    Output(
+        "price_range_twopart_shadow", "calculation", "session_calculation", "shadow", "Price range, two-part variant",
+        "Two-part range variant computed beside production for comparison.",
+        "as_of_session", "lifecycle:ranges", "forecasts = tickers x horizons (5, 21)",
+        storage=("price_range_forecasts",), method="price_range/twopart-shadow/v1",
+    ),
+    Output(
+        "range_calibration_backtest", "calculation", "session_calculation", "production", "Range calibration backtest",
+        "Rolling historical backtest of range coverage and width, recomputed each session.",
+        "as_of_session", "lifecycle:ranges", "rows = methods x horizons per session; coverage over the test window",
+        storage=("price_range_calibration",), endpoints=("/api/research/evaluation",), evidence_kind="backtest",
+        consumers=(_c(TP_PUBLIC, "display", "Accuracy and Evaluation tabs"),),
+        notes="Backtest evidence. Never a substitute for forward coverage.",
+    ),
+    Output(
+        "discovery_screens", "calculation", "session_calculation", "experimental", "Discovery screens",
+        "Seven rule screens over the discovery universe (balance_sheet_survivor, silent_compounder, ...).",
+        "as_of_session", "lifecycle:discovery", "candidates persisted per session",
+        storage=("discovery_candidates", "discovery_candidate_outcomes", "feature_snapshot"),
+        endpoints=("/api/console/discovery",),
+        notes="Not validated. Feeds forward evaluation only; no application consumer.",
+    ),
+    Output(
+        "technical_predictions", "calculation", "session_calculation", "experimental", "Technical strategy predictions",
+        "Directional predictions from eight technical rules (Bollinger, RSI, breakout, cross-asset strength).",
+        "as_of_session", "lifecycle:predictions", "predictions inserted per session",
+        storage=("predictions",), endpoints=("/api/console/predictions", "/api/predictions/{prediction_id}/trace"),
+        consumers=(_c("server/src/services/researchTraceService.js", "admin", "prediction traces"),),
+        notes="Not machine learning. None validated.",
+    ),
+    Output(
+        "features", "calculation", "session_calculation", "internal", "Feature snapshot",
+        "Per-symbol features (63-session return, 20-session volatility, 252-session percentile, liquidity).",
+        "as_of_session", "lifecycle:discovery", "rows = scored symbols per session",
+        storage=("feature_snapshot",),
+    ),
+    Output(
+        "research_publication", "calculation", "session_calculation", "production", "Published research signal",
+        "trend_momentum_v1 signal with its calibration-then-embargoed-holdout evaluation, published as research.",
+        "as_of_session", "publisher", "accepted publications per market date",
+        storage=("research_publications",), method="trend_momentum_v1",
+        endpoints=("/api/research/latest", "/api/research/publications", "/api/research/publications/{publication_id}"),
+        consumers=(_c("worker/src/engine/botEngine.js", "application",
+                      "Alpha Research bot; TP policy requires edge over baseline and out-of-sample evidence"),),
+        notes="Research, not a trade instruction. Holdout precision below the always-up baseline, so TP never trades it.",
+    ),
+    # ── Calculations: forward evaluation ────────────────────────────────────────────────────────
+    Output(
+        "range_forward_coverage", "calculation", "forward_evaluation", "production", "Range forward coverage",
+        "Whether each matured range contained the realized close.",
+        "as_of_session", "lifecycle:ranges", "forecasts evaluated (realized_session set)",
+        storage=("price_range_forecasts",), endpoints=("/api/console/forecasts",), evidence_kind="forward",
+        consumers=(_c(TP_PUBLIC, "display", "Accuracy tab"),),
+    ),
+    Output(
+        "strategy_forward_evaluation", "calculation", "forward_evaluation", "production", "Strategy forward evaluation",
+        "Scores matured predictions against outcomes; validation needs enough independent periods and an edge over the baseline.",
+        "as_of_session", "lifecycle:evaluation", "outcomes scored per session; strategies validated",
+        storage=("prediction_outcomes", "quarantined_prediction_outcomes", "/data/evaluation-status.json"),
+        endpoints=("/api/console/summary", "/api/research/knowledge"), evidence_kind="forward",
+        consumers=(_c(TP_GATEWAY, "research", "forward-strategy findings"),),
+    ),
+    Output(
+        "expectation_grades", "calculation", "forward_evaluation", "production", "Expectation grades",
+        "Grades a Trading Platform analyst's dated, checkable expectation against what happened.",
+        "as_of_session", "on_request", "graded checks per request",
+        endpoints=("/api/research/grade-checks",), evidence_kind="forward",
+        consumers=(_c("server/src/services/researchWorkflows/gradeSync.js", "research"),),
+    ),
+    # ── Calculations: reference datasets ────────────────────────────────────────────────────────
+    Output(
+        "macro_series", "calculation", "reference_dataset", "production", "Macro series",
+        "FRED/ALFRED series stored with their release vintages.",
+        "vintage", "lifecycle:market_data", "observations per series",
+        storage=("macro_series",), endpoints=("/api/research-data/freshness",),
+    ),
+    Output(
+        "fundamentals", "calculation", "reference_dataset", "production", "Reported fundamentals",
+        "SEC XBRL quarterly and annual figures, point-in-time by filing date, with derived margins and growth.",
+        "vintage", "research_build", "companies; packaged filings",
+        storage=("app/research/findings_data/fundamental_intelligence.json",),
+        endpoints=("/api/research/fundamentals",),
+        consumers=(_c(TP_LAB, "research", "fundamentalsItem"), _c(TP_PUBLIC, "display", "Companies")),
+        notes="Only the packaged filings are served; the full local filing set is not deployed.",
+    ),
+    Output(
+        "industry_benchmarks", "calculation", "reference_dataset", "production", "Industry benchmarks",
+        "Sector medians and company percentiles over the fundamentals.",
+        "vintage", "research_build", "sectors; companies ranked",
+        storage=("app/research/findings_data/industry_research.json",), endpoints=("/api/research/industries",),
+        consumers=(_c(TP_LAB, "research", "sector context"), _c(TP_PUBLIC, "display")),
+    ),
+    Output(
+        "base_rate_table", "calculation", "reference_dataset", "production", "Historical base rates",
+        "Forward-return statistics by market-state cell from the point-in-time panel; looked up for a symbol's state at a session.",
+        "vintage", "research_build", "cells = views x states x horizons; cells with >= 30 episodes reported separately",
+        storage=("app/research/findings_data/base_rates.json", "app/research/findings_data/base_rates_2026-05-27.parquet"),
+        endpoints=("/api/market/research-context",),
+        consumers=(_c(TP_GATEWAY, "research", "readHistoricalBaseRates"),),
+        notes="The table has a vintage (2026-05-27); a session lookup reads the current state against it.",
+    ),
+    Output(
+        "macro_analog_archive", "calculation", "reference_dataset", "production", "Macro analog archive",
+        "Past macro states used to find the nearest historical analogs of today's state.",
+        "vintage", "research_build", "archived states",
+        storage=("app/research/findings_data/macro_analog_states.json",), endpoints=("/api/research/analogs",),
+        consumers=(_c(TP_LAB, "research", "analogsItem"), _c(TP_PUBLIC, "display", "Analogs")),
+    ),
+    Output(
+        "macro_grading_series", "calculation", "reference_dataset", "production", "Macro grading series",
+        "Macro series packaged for grading macro expectations.",
+        "vintage", "research_build", "series",
+        storage=("app/research/findings_data/macro_grading_series.json",), endpoints=("/api/research/grade-checks",),
+    ),
+    Output(
+        "security_metadata", "calculation", "reference_dataset", "production", "Security metadata and coverage",
+        "Names, sectors and listing details per symbol, the market-data core list, and the coverage Trading Platform requests.",
+        "vintage", "lifecycle:market_data", "symbols with metadata; core symbols; requested symbols",
+        storage=("ticker_metadata", "market_data_coverage"),
+        endpoints=("/api/company/{ticker}", "/api/tickers", "/api/market-data/core", "/api/market-data/coverage"),
+        consumers=(
+            _c("server/src/jobs/marketDataJob.js", "application", "core list and coverage push"),
+            _c("server/src/routes/marketRoutes.js", "display", "names and ticker search"),
+        ),
+        notes="Precursor of the canonical security registry (alpha-engine-securities/v1, P2).",
+    ),
+    # ── Findings ────────────────────────────────────────────────────────────────────────────────
+    Output(
+        "directional_hypotheses", "finding", "study", "current", "Directional hypotheses",
+        "Point-in-time tests of short-term directional patterns, with multiple-testing correction.",
+        "study_period", "research_build", "hypotheses tested; supported",
+        storage=("app/research/findings_data/pit_findings.json",), endpoints=("/api/research/knowledge",),
+        consumers=(_c(TP_PACK, "research", "the most-cited Alpha Engine evidence"),),
+    ),
+    Output(
+        "discoveries", "finding", "study", "current", "Statistical discoveries",
+        "Hypotheses about market behaviour tested on the sandbox and point-in-time datasets.",
+        "study_period", "research_build", "hypotheses tested by verdict",
+        storage=("app/research/findings_data/discovery_findings.json",), endpoints=("/api/research/discoveries",),
+        consumers=(_c(TP_PUBLIC, "display", "Laboratory, Overview"),),
+    ),
+    Output(
+        "investigations", "finding", "study", "current", "Connected investigations",
+        "Follow-up investigations that test earlier results.",
+        "study_period", "research_build", "investigations by verdict",
+        storage=("app/research/findings_data/connected_investigations.json",), endpoints=("/api/research/knowledge",),
+    ),
+    Output(
+        "macro_regime_studies", "finding", "study", "current", "Macro regime studies",
+        "Regime tables, regime contrasts and factor sensitivities on ALFRED point-in-time macro data.",
+        "study_period", "research_build", "regime tables; contrasts tested; supported after correction",
+        storage=("app/research/findings_data/macro_intelligence.json",), endpoints=("/api/research/macro",),
+        consumers=(_c(TP_LAB, "research", "macroItem"), _c(TP_PUBLIC, "display", "Markets")),
+    ),
+    Output(
+        "multi_horizon_studies", "finding", "study", "current", "Multi-horizon statistics",
+        "Return and volatility statistics by entity and horizon, with longitudinal findings.",
+        "study_period", "research_build", "entity x horizon records",
+        storage=("app/research/findings_data/multi_horizon_science.json",), endpoints=("/api/research/horizons",),
+        consumers=(_c(TP_LAB, "research", "horizonsItem"), _c(TP_PUBLIC, "display", "Markets")),
+    ),
+    Output(
+        "lab_experiments", "finding", "study", "current", "Lab experiments",
+        "Recorded laboratory experiments, family trials and closed paths, under holdout governance.",
+        "study_period", "research_build", "experiments recorded",
+        storage=("app/research/findings_data/lab_ledger.json",),
+        endpoints=("/api/research/knowledge", "/api/research/evaluation"),
+        consumers=(_c(TP_PUBLIC, "display", "Evaluation"),),
+    ),
+    Output(
+        "fundamental_studies", "finding", "study", "current", "Fundamental and cross-sector studies",
+        "Empirical studies over reported fundamentals and across sectors.",
+        "study_period", "research_build", "studies",
+        storage=("app/research/findings_data/fundamental_intelligence.json", "app/research/findings_data/industry_research.json"),
+        endpoints=("/api/research/fundamentals", "/api/research/industries"),
+    ),
+    Output(
+        "commissioned_experiments", "finding", "study", "current", "Commissioned experiments",
+        "Pre-registered experiments requested by Trading Platform analysts and run by the lab worker.",
+        "study_period", "on_request", "requests by status",
+        storage=("commissioned_experiments", "commissioned_experiment_results"),
+        endpoints=("/api/research/experiments/requests", "/api/research/experiments/requests/{request_id}"),
+        consumers=(_c("server/src/services/researchWorkflows/runner.js", "research", "commissionExperiment"),),
+    ),
+    Output(
+        "syntheses", "finding", "synthesis", "current", "Research syntheses",
+        "Plain-language summaries of a whole topic, derived from studies; revised only when evidence changes.",
+        "study_period", "research_build", "syntheses",
+        storage=("app/research/findings_data/research_syntheses.json",),
+        endpoints=("/api/research/syntheses", "/api/research/syntheses/{synthesis_id}"),
+        consumers=(_c(TP_LAB, "research", "synthesisItem"), _c(TP_PUBLIC, "display")),
+    ),
+    Output(
+        "contradictions", "finding", "synthesis", "current", "Documented contradictions",
+        "Pairs of Alpha Engine results that disagree, with the condition that may explain it.",
+        "study_period", "research_build", "contradictions by status",
+        storage=("app/research/findings_data/contradictions.json",), endpoints=("/api/research/contradictions",),
+        consumers=(_c(TP_LAB, "research", "contradictionItems"), _c(TP_PUBLIC, "display")),
+    ),
+    # ── Legacy calculations: producer off, data frozen, retirement pending verification (P5) ──
+    Output(
+        "rankings", "calculation", "session_calculation", "legacy", "Rankings",
+        "Relative-priority rankings from the retired daily pipeline.",
+        "as_of_session", "none", "snapshot rows",
+        storage=("ranking_snapshots",), endpoints=("/ranking/top", "/ranking/movers"),
+        consumers=(_c(TP_ENGINE, "display", "rankingRoutes; no frontend caller found"),),
+        notes="Frozen since 2026-11-19.",
+    ),
+    Output(
+        "recommendations", "calculation", "session_calculation", "legacy", "Recommendations",
+        "House recommendations; served suppressed with no actionable rows.",
+        "as_of_session", "none", "recommendation rows",
+        storage=("house_recommendations",),
+        endpoints=("/api/recommendations/latest", "/api/recommendations/best", "/api/recommendations/{ticker}",
+                   "/api/recommendations/under/{price_cap}"),
+        consumers=(_c("server/src/routes/market.js", "display", "/api/market/bootstrap; no frontend caller found"),
+                   _c("server/src/services/botService.js", "application", "legacy live-broker path")),
+    ),
+    Output(
+        "consensus", "calculation", "session_calculation", "legacy", "Consensus signals",
+        "Weighted consensus across validated strategies. It writes nothing while no strategy validates.",
+        "as_of_session", "lifecycle:evaluation", "consensus rows",
+        storage=("consensus_signals", "signals"), endpoints=("/api/consensus/signals",),
+        consumers=(_c("server/src/routes/researchRoutes.js", "display"),),
+        notes="No rows since 2026-11-01.",
+    ),
+    Output(
+        "ml_predictions", "calculation", "session_calculation", "legacy", "ML model predictions",
+        "Walk-forward ML models trained in April 2026; no inference runs.",
+        "as_of_session", "none", "models stored",
+        storage=("ml_models",), endpoints=("/api/console/ml",),
+    ),
+    Output(
+        "legacy_run_health", "calculation", "session_calculation", "legacy", "Legacy run health",
+        "Prediction-run health from the retired pipeline. It misreads lifecycle runs as FAILED.",
+        "as_of_session", "none", "runs",
+        storage=("prediction_runs",), endpoints=("/api/predictions/runs/latest",),
+        notes="Superseded by the lifecycle session record (P1).",
+    ),
+    Output(
+        "legacy_candidate_queue", "calculation", "session_calculation", "legacy", "Candidate queue and trade intents",
+        "The retired discovery queue and its trade intents.",
+        "as_of_session", "none", "rows",
+        storage=("candidate_queue", "trade_intents"),
+        notes="Frozen since 2026-11-19.",
+    ),
+    Output(
+        "meta_ranker_experiments", "calculation", "session_calculation", "legacy", "Meta-ranker experiments",
+        "Leaderboards, intents and promotion readiness from the retired meta-ranker experiment.",
+        "as_of_session", "none", "experiment runs and intents",
+        storage=("experiments", "experiment_runs", "experiment_results", "trade_intents"),
+        endpoints=("/api/experiments/leaderboard", "/api/experiments/summary", "/api/experiments/trends",
+                   "/api/experiments/meta-ranker/latest", "/api/experiments/meta-ranker/intents/latest",
+                   "/api/experiments/meta-ranker/intents/replay", "/api/experiments/meta-ranker/promotion-readiness",
+                   "/api/experiments/meta-ranker/strategy-queue-share", "/api/experiments/meta-ranker/alt-data/coverage"),
+    ),
+    Output(
+        "legacy_strategy_performance", "calculation", "session_calculation", "legacy", "Legacy strategy performance",
+        "Strategy catalog, performance, stability, regime performance and admission from the retired pipeline.",
+        "as_of_session", "none", "strategy rows",
+        storage=("strategies", "strategy_performance", "strategy_stability", "regime_performance", "admission_metrics"),
+        endpoints=("/api/strategies/catalog", "/api/strategies/{strategy_id}/performance",
+                   "/api/strategies/{strategy_id}/stability", "/api/performance/regime", "/admission/changes",
+                   "/ticker/{symbol}/performance", "/ticker/{symbol}/why", "/api/engine/calendar"),
+        consumers=(_c("server/src/routes/marketRoutes.js", "display", "admission, performance and calendar proxies"),),
+    ),
+)
+
+DERIVED_VIEWS: tuple[DerivedView, ...] = (
+    DerivedView(
+        "stock_dossier", "Company file", ("/api/research/stocks/{ticker}/dossier",),
+        ("fundamentals", "industry_benchmarks", "daily_bars", "price_range", "directional_hypotheses", "syntheses",
+         "contradictions"),
+        (_c(TP_PUBLIC, "display", "stock page and /alpha-engine"), _c(TP_LAB, "research", "dossierItem")),
+    ),
+    DerivedView(
+        "stock_directory", "Stock directory", ("/api/research/stocks",),
+        ("fundamentals", "industry_benchmarks", "price_range"), (_c(TP_PUBLIC, "display"),),
+    ),
+    DerivedView(
+        "research_knowledge", "Research knowledge registry", ("/api/research/knowledge", "/api/research/library",
+                                                              "/api/research/records/{record_id}"),
+        ("directional_hypotheses", "discoveries", "investigations", "lab_experiments", "strategy_forward_evaluation",
+         "base_rate_table", "range_calibration_backtest"),
+        (_c(TP_GATEWAY, "research", "readResearchKnowledge"), _c(TP_PUBLIC, "display", "Library")),
+    ),
+    DerivedView(
+        "knowledge_graph", "Knowledge graph", ("/api/research/graph",),
+        ("directional_hypotheses", "discoveries", "investigations", "syntheses", "contradictions"),
+        (_c(TP_PUBLIC, "display"),),
+    ),
+    DerivedView(
+        "market_research_context", "Market research context", ("/api/market/research-context",),
+        ("daily_bars", "market_regime", "base_rate_table", "price_range"),
+        (_c(TP_GATEWAY, "research"),),
+    ),
+    DerivedView(
+        "console_summary", "Research console summary", ("/api/console/summary",),
+        ("strategy_forward_evaluation", "range_forward_coverage", "range_calibration_backtest", "research_publication"),
+        (_c("server/src/routes/alphaEngineConsole.js", "admin"),),
+    ),
+    DerivedView(
+        "price_views", "Quotes, stats and charts", ("/api/quote/{ticker}", "/api/stats/{ticker}", "/api/history/{ticker}",
+                                                    "/api/candles/{ticker}"),
+        ("daily_bars", "security_metadata"),
+        (_c("server/src/routes/marketRoutes.js", "display", "stock page"),),
+    ),
+    DerivedView(
+        "prediction_views", "Prediction traces and scoreboards",
+        ("/api/predictions/{prediction_id}/trace", "/api/predictions/{prediction_id}/context",
+         "/api/predictions/{prediction_id}/evidence", "/api/predictions/scoreboard", "/api/predictions/benchmarks/matched",
+         "/api/ticker/{symbol}/accuracy", "/api/ticker/{symbol}/attribution"),
+        ("technical_predictions", "strategy_forward_evaluation", "research_publication"),
+        (_c("server/src/routes/researchRoutes.js", "display"), _c("server/src/services/researchTraceService.js", "admin")),
+    ),
+    DerivedView(
+        "research_console", "Research console sections",
+        ("/api/console/brief", "/api/console/foundation", "/api/console/market", "/api/console/events",
+         "/api/console/strategies", "/api/console/consensus"),
+        ("daily_bars", "macro_series", "strategy_forward_evaluation", "technical_predictions", "consensus"),
+        (_c("server/src/routes/alphaEngineConsole.js", "admin"),),
+    ),
+    DerivedView(
+        "session_health", "Lifecycle, freshness and data inventory",
+        ("/api/research-data/lifecycle", "/api/research-data/freshness", "/api/research-data/processes",
+         "/api/research-data/inventory", "/api/research-data/catalog", "/api/research-data/tables/{table}",
+         "/api/research-data/ml-readiness", "/api/system/data-health"),
+        ("daily_bars", "macro_series", "discovery_screens", "technical_predictions", "price_range",
+         "strategy_forward_evaluation"),
+        (_c("server/src/routes/alphaEngineConsole.js", "admin"),),
+    ),
+    DerivedView(
+        "research_build_status", "Research archive build status", ("/api/research/refresh-status",),
+        ("fundamentals", "directional_hypotheses", "discoveries", "syntheses", "contradictions"),
+        (_c(TP_PUBLIC, "display"),),
+    ),
+)
+
+# Endpoints that are not outputs: health, control, ingestion and write paths. Every served path must be
+# claimed by an output, a derived view or this list (tests/test_output_catalog.py).
+OPERATIONAL_ENDPOINTS: dict[str, str] = {
+    "/health": "liveness",
+    "/api/system/heartbeat": "liveness",
+    "/api/outputs": "this inventory",
+    "/api/pipeline/run": "legacy pipeline control (off in production)",
+    "/api/pipeline/scheduler": "legacy pipeline control (off in production)",
+    "/api/pipeline/status": "legacy pipeline control (off in production)",
+    "/api/console/tasks": "console task control",
+    "/api/console/tasks/{task_id}": "console task control",
+    "/api/research/experiments/worker/claim": "commissioned lab worker (signed)",
+    "/api/research/experiments/worker/results": "commissioned lab worker (signed)",
+    "/api/sync/bars": "signed bar-sync worker",
+}
+
+_BY_ID = {o.output_id: o for o in OUTPUTS}
+
+
+def get(output_id: str) -> Output:
+    return _BY_ID[output_id]
+
+
+def catalog(*, family: str | None = None, status: str | None = None) -> dict[str, Any]:
+    """The inventory as served by GET /api/outputs."""
+    rows = [o for o in OUTPUTS if (family is None or o.family == family) and (status is None or o.status == status)]
+    return {
+        "contract": CONTRACT,
+        "families": {f: {"classes": list(CLASSES[f]), "statuses": list(STATUSES[f]), "time_anchors": list(TIME_ANCHORS[f])}
+                     for f in FAMILIES},
+        "uses": list(USES),
+        "filters": {"family": family, "status": status},
+        "count": len(rows),
+        "outputs": [o.to_dict() for o in rows],
+        "derived_views": [v.to_dict() for v in DERIVED_VIEWS],
+        "operational_endpoints": OPERATIONAL_ENDPOINTS,
+    }
