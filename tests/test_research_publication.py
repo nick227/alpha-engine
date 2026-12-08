@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import base64
+import itertools
 import json
 import math
 import sqlite3
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -66,8 +68,12 @@ def env(tmp_path, monkeypatch):
     from app.internal_read_v1.app import app
 
     with TestClient(app) as client:
+        # One second per signature: identical requests signed in the same second are byte-identical and are
+        # rejected as replays (#116); real signers never repeat a request within a second.
+        clock = itertools.count(int(time.time()))
+
         def signed(method, path_qs, body=b"", key_id="test-worker", private=key):
-            headers = contract.sign_request(private, key_id, method, path_qs, body)
+            headers = contract.sign_request(private, key_id, method, path_qs, body, now=next(clock))
             return client.request(method, path_qs, content=body or None, headers=headers)
 
         def fake_request(method, path_qs, body=b""):
@@ -466,3 +472,13 @@ def test_regime_history_is_point_in_time_and_matches_the_live_regime():
         prefix = regime_read.regime_series(dates[: i + 1], closes[: i + 1])[-1]
         assert series[i - 199] == prefix and prefix["asOf"] == dates[i]
     assert {p["regime"] for p in series} <= {"risk_on", "risk_off"}
+
+
+def test_resent_signed_request_is_rejected_as_replay(env):
+    """#116: the same signed mutating request delivered twice is refused; a newly signed one is accepted."""
+    body = contract.canonical({"probe": True})
+    headers = contract.sign_request(env["key"], "test-worker", "POST", "/api/research/publications", body)
+    first = env["client"].post("/api/research/publications", content=body, headers=headers)
+    again = env["client"].post("/api/research/publications", content=body, headers=headers)
+    assert first.status_code != 401
+    assert again.status_code == 401 and again.json()["reason"] == "replay_detected"
