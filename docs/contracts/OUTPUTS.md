@@ -133,3 +133,40 @@ plus the same baseline and independence reporting.
   calculations.
 - **Research paths** may read any output, but each item they offer or cite carries its family, class, status and time
   anchor.
+
+## 7. Legacy retirement (P5)
+
+To retire a legacy output, all seven checks must pass:
+1. no code callers;
+2. no scheduled jobs;
+3. no database readers;
+4. no external consumers;
+5. zero requests, used as supporting evidence only;
+6. a deprecation step;
+7. a restorable archive.
+
+Retirement never deletes history.
+
+- **Deprecation.** Every response from a legacy output's endpoint carries these headers:
+  - `Deprecation: true`;
+  - `Link: </api/outputs?status=legacy>; rel="deprecation"`;
+  - `X-Alpha-Engine-Output: <output_id>; status=legacy`.
+
+  The inventory decides which endpoints are legacy (`deprecation_headers` in `app/contracts/outputs.py`); no separate list is kept.
+- **Archive.** `python -m app.ops.legacy_archive export --db /data/alpha.db --out /data/archive`.
+  - It copies every legacy output's tables into `legacy-YYYYMMDD.sqlite`, with a manifest of row counts and SHA-256 content checksums.
+  - The source tables stay in place, unchanged.
+  - `verify` checks the archive against its manifest and reports any source drift.
+  - `restore` fills a table only if it is missing or empty.
+- **Self-report.** `dev_scripts/scripts/generate_data_health_prod_report.py` reads the session record and live-bar coverage. It no longer reads the legacy run-health, recommendation or ranking endpoints.
+
+### Consensus and rankings dependency check (2026-12-08)
+
+| Question | Finding |
+|---|---|
+| Who writes them? | The `evaluation` lifecycle stage (`forward_evaluation.build_consensus`), only for strategies with validated forward edge. None has validated, so it writes no rows. The last consensus row is from 2026-05-24; the last ranking row is from 2026-11-19 (the retired pipeline) |
+| Who reads them? | The read API's recommendation rebuild (`recommendations.py`, behind `recommendation_quality`) and the console. In Trading Platform, only the dormant live-broker `botService` path, through `/api/recommendations/latest`. The display readers were removed in TP #345 |
+| Decision | **Keep producing them.** This is the evidence gate's only output path; it costs nothing while empty, and stopping it would also cut off the dormant broker path that the owner chose to keep. The endpoints are deprecated, and the tables are archived as a copy, not removed |
+
+### Still written
+`prediction_runs` is written every night by the `predictions` stage as run bookkeeping. `house_recommendations` is rebuilt on request. Both are archived as point-in-time copies and stay in place.

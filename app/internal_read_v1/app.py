@@ -848,6 +848,20 @@ app.add_middleware(
 app.add_middleware(_InternalKeyMiddleware)
 
 
+class _LegacyDeprecationMiddleware(BaseHTTPMiddleware):
+    """Marks responses from legacy outputs' endpoints as deprecated (P5); the inventory decides which."""
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        from app.contracts.outputs import deprecation_headers
+
+        response.headers.update(deprecation_headers(request.url.path))
+        return response
+
+
+app.add_middleware(_LegacyDeprecationMiddleware)
+
+
 @app.exception_handler(HTTPException)
 async def _http_exc(_request: Request, exc: HTTPException) -> JSONResponse:
     detail = exc.detail
