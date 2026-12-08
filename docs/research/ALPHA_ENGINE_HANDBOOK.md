@@ -142,12 +142,49 @@ All **15** files under `app/research/findings_data/` ship in Git (`1,666,740` by
 - Logs to `~/alpha-research/warehouse/commissioned_worker.log`.
 - Dry-run inspection: `scripts/linux/run_commissioned_lab_worker.sh --dry-run`.
 
-### 3.3 Recommended Incremental Research Refresh Cadence
+### 3.3 Research archive build and publication (manual, release-driven)
 
-- **Weekly local repackage** (no network calls, picks up latest `observations.db` / `lab.db` state):
-  `0 11 * * 6 /home/administrator/web/alpha-trading-platform/alpha-engine/.venv/bin/python -m app.research.incremental_refresh run --skip-network`
-- **Monthly / post-earnings network refresh** (pulls fresh SEC EDGAR XBRL filings; pass `--refresh-fred` when `FRED_API_KEY` is set or load ALFRED first):
-  `.venv/bin/python -m app.research.incremental_refresh run --refresh-sec --refresh-fred`
+The packaged research archive (`app/research/findings_data/*.json`) is rebuilt **manually** when new
+evidence exists. It is not scheduled (P6 decision, 2026-12-08).
+
+**Why it isn't scheduled.**
+- **Studies are frozen.** Every study reads data before its holdout cutoff (`sandbox_v1` < 2023-12-01,
+  `LOCK_FROM` 2026-05-28). A rebuild without new inputs reproduces identical content; only
+  timestamps and checksums change (measured 2026-12-08: 14 s, 1.9 GB RAM).
+- **Only two inputs change:**
+  - SEC filings arrive in quarterly waves, about 100 a month in Feb, Apr–May, Jul–Aug and Oct–Nov;
+  - ALFRED macro vintages arrive weekly, and only expectation grading reads them.
+
+**When to build:**
+
+| Trigger | Run |
+|---|---|
+| An SEC earnings wave has largely landed (check `refresh_status.json` → `watermarks.sec.latest_filed`) | Steps 1–5 with `--refresh-sec` |
+| Structured macro expectation checks are waiting on `macro_data_not_packaged_through_deadline` | Load ALFRED (step 2), then steps 3–5 |
+| A commissioned experiment, study or synthesis changed in code | Steps 3–5 |
+| Nothing new | Nothing. A rebuild adds no information |
+
+**Steps** (from an `alpha-engine` checkout with the local warehouse at `~/alpha-research/warehouse`):
+```bash
+# 1. See what changed in the warehouse since the last build (writes nothing)
+.venv/bin/python -m app.research.incremental_refresh run --dry-run
+# 2. Optional new inputs: SEC filings (~120 requests, 1–3 min) and ALFRED vintages (needs FRED_API_KEY)
+.venv/bin/python -m app.research.fundamentals build
+FRED_API_KEY=... .venv/bin/python -m app.research.observations load-fred
+# 3. Rebuild the packaged artifacts from the warehouse (no network)
+.venv/bin/python -m app.research.incremental_refresh run --skip-network
+# 4. Verify citations, holdout compliance and graph integrity; run the tests
+.venv/bin/python -m app.research.publish_registry verify
+.venv/bin/pytest -q
+# 5. Review `git diff app/research/findings_data`. Commit only real content changes, through a PR
+#    to main, then promote main → staging (the build date is recorded in refresh_status.json).
+```
+
+If step 5's diff shows only `generated_at`, `published_at` or checksum changes, discard it.
+
+**Not the same as publication.** The `research-publisher` Railway cron
+([docs/ops/research-publisher.md](../ops/research-publisher.md)) publishes signed strategy runs after each
+verified daily refresh. That is separate from this archive and is unchanged.
 
 ---
 

@@ -461,6 +461,17 @@ def _cached_macro_grading(path_str: str) -> dict[str, Any] | None:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def macro_grading_coverage(*, path: Path | None = None) -> str | None:
+    """Latest ``available_at`` date across every packaged series: how far the packaged data reaches.
+
+    A series with no release before a deadline is only evidence of "no release" when the package was built
+    from data reaching past that deadline; otherwise the release may exist but not be packaged yet.
+    """
+    doc = _cached_macro_grading(str(path or MACRO_GRADING_FILE))
+    dates = [str(r[0])[:10] for rows in ((doc or {}).get("series") or {}).values() for r in rows if r]
+    return max(dates) if dates else None
+
+
 def load_macro_grading_series(series: str, *, path: Path | None = None) -> list[dict[str, Any]]:
     doc = _cached_macro_grading(str(path or MACRO_GRADING_FILE))
     if not doc:

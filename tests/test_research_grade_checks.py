@@ -668,6 +668,7 @@ def test_long_horizon_252_and_macro_indicator_grading(tmp_path: Path, monkeypatc
             "DGS10": [
                 ["2025-01-02", "2024-12-31", 4.45],
                 ["2025-02-05", "2025-02-03", 4.62],
+                ["2025-03-05", "2025-03-03", 4.70],
             ],
             "UNRATE": [
                 ["2025-01-10", "2024-12-01", 4.1],
@@ -724,3 +725,53 @@ def test_long_horizon_252_and_macro_indicator_grading(tmp_path: Path, monkeypatc
     assert by_id["macro_unrate_void"]["reason"] == "no_macro_release_before_deadline"
 
 
+
+
+def _macro_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, series: dict) -> None:
+    import json
+    from app.research import macro_intelligence as MI
+
+    snap = tmp_path / "macro_grading.json"
+    snap.write_text(json.dumps({"contract": "alpha-engine-macro-grading-series/v1", "series": series}), encoding="utf-8")
+    monkeypatch.setattr(MI, "MACRO_GRADING_FILE", snap)
+    MI._cached_macro_grading.cache_clear()
+
+
+def _unrate_check(anchor: str, horizon: int) -> dict:
+    return {"id": "unrate", "symbol": "UNRATE", "metric": "macro_indicator_within_range", "macroSeries": "UNRATE",
+            "anchorSession": anchor, "horizonSessions": horizon, "lower": 3.8, "upper": 4.4}
+
+
+def _grade_one(check: dict, through: str) -> dict:
+    conn = _create_db()
+    sessions = _nyse_slice("2025-01-02", 80)
+    _insert_bars(conn, "SPY", sessions, [100.0 + 0.1 * i for i in range(len(sessions))])
+    assert sessions[-1] >= through
+    return CG.grade_checks(conn, {"checks": [check]})["grades"][0]
+
+
+def test_macro_check_is_pending_when_package_stops_before_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """P6: a stale package must not void a check whose deadline it does not reach."""
+    _macro_snapshot(tmp_path, monkeypatch, {
+        "UNRATE": [["2025-01-10", "2024-12-01", 4.1]],
+        "DGS10": [["2025-02-05", "2025-02-03", 4.62]],  # package reaches 2025-02-05 only
+    })
+    g = _grade_one(_unrate_check("2025-02-03", 10), through="2025-03-01")
+    assert g["status"] == "pending"
+    assert g["reason"] == "macro_data_not_packaged_through_deadline"
+    assert g["result"] is None
+
+
+def test_macro_check_is_void_only_when_package_covers_the_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _macro_snapshot(tmp_path, monkeypatch, {
+        "UNRATE": [["2025-01-10", "2024-12-01", 4.1]],
+        "DGS10": [["2025-02-05", "2025-02-03", 4.62], ["2025-03-05", "2025-03-03", 4.70]],
+    })
+    g = _grade_one(_unrate_check("2025-02-03", 10), through="2025-03-01")
+    assert g["status"] == "void" and g["reason"] == "no_macro_release_before_deadline"
+
+
+def test_macro_check_with_empty_package_is_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _macro_snapshot(tmp_path, monkeypatch, {})
+    g = _grade_one(_unrate_check("2025-02-03", 10), through="2025-03-01")
+    assert g["status"] == "pending" and g["reason"] == "macro_data_not_packaged_through_deadline"
