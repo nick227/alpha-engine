@@ -16,3 +16,18 @@ Read-only contracts supporting Alpha Engine's interactive Research Library, sing
 - `holdout_used: false`, `agent_holdout_access: "forbidden"` on every response.
 - All NaN/Inf floats are normalized to JSON `null`.
 - Unknown `record_id` returns HTTP `404`.
+
+## Study period (P8.0, additive)
+
+Every library record and `/records/{id}` response carries `study_period`: `{first, last, source}` or `null`.
+It is filled only where the record's own artifact states the data range it was computed on:
+
+| Category | Range | Source |
+|---|---|---|
+| `directional_hypothesis` | the panel the pre-registered tests ran on | `pit_findings.json` `panel.first/last` |
+| `empirical_discovery` | the pre-holdout slice of the record's dataset | `discovery_findings.json` `datasets.<dataset>` |
+| `macro_study` | the macro study's pre-holdout sessions | `macro_intelligence.json` `summary` |
+| `forward_strategy` | the record's forward window | the record's `sample.window` |
+
+Every other category (lab runs, investigations, contradictions, syntheses, multi-horizon and fundamental studies,
+price ranges, base rates, open questions) states no range, so `study_period` is `null`; nothing is inferred.
