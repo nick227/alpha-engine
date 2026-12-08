@@ -722,9 +722,15 @@ def _grade_extended_metric(
             and str(r.get("available_at", "")) <= dl
         ]
         if not subsequent:
+            coverage = MI.macro_grading_coverage()
             if dl and latest_market_session and latest_market_session > dl:
-                reason = "no_macro_release_before_deadline"
-                st = "void"
+                if coverage and coverage > dl:
+                    reason = "no_macro_release_before_deadline"
+                    st = "void"
+                else:
+                    # The packaged series stops before the deadline: a release may exist but is not packaged yet.
+                    reason = "macro_data_not_packaged_through_deadline"
+                    st = "pending"
             else:
                 reason = "awaiting_next_alfred_release"
                 st = "pending"
