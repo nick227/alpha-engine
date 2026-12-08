@@ -141,6 +141,53 @@ def _graph_node_for_record(record: dict[str, Any], nodes_by_id: dict[str, dict[s
     return None
 
 
+_FINDINGS_DIR = Path(__file__).resolve().parent / "findings_data"
+
+
+def _load_artifact(name: str) -> dict[str, Any]:
+    try:
+        return json.loads((_FINDINGS_DIR / name).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _study_period_sources() -> dict[str, Any]:
+    """The data ranges the packaged studies were run over, as each artifact records them. Nothing is inferred."""
+    pit = (_load_artifact("pit_findings.json").get("panel") or {})
+    disc = (_load_artifact("discovery_findings.json").get("datasets") or {})
+    macro = (_load_artifact("macro_intelligence.json").get("summary") or {})
+    return {"pit_panel": pit, "discovery_datasets": disc, "macro": macro}
+
+
+def _study_period(rec: dict[str, Any], src: dict[str, Any]) -> dict[str, Any] | None:
+    """A finding's study period, only where its own artifact records the range it was computed on.
+
+    - directional_hypothesis: the panel the pre-registered tests ran on (pit_findings.json ``panel``).
+    - empirical_discovery: the pre-holdout slice of the record's dataset (discovery_findings.json ``datasets``).
+    - macro_study: the pre-holdout sessions of the macro study (macro_intelligence.json ``summary``).
+    - forward_strategy: the record's own forward ``sample.window``.
+    Other records (lab runs, investigations, contradictions, syntheses, ...) carry no range and get None.
+    """
+    cat = rec.get("category")
+    first = last = source = None
+    if cat == "directional_hypothesis":
+        p = src["pit_panel"]
+        first, last, source = p.get("first"), p.get("last"), "pit_findings.json panel"
+    elif cat == "empirical_discovery":
+        d = src["discovery_datasets"].get(str(rec.get("dataset"))) or {}
+        first, last, source = d.get("pre_holdout_first"), d.get("pre_holdout_last"), f"discovery_findings.json datasets.{rec.get('dataset')}"
+    elif cat == "macro_study":
+        m = src["macro"]
+        first, last, source = m.get("pre_holdout_first"), m.get("pre_holdout_last"), "macro_intelligence.json summary"
+    elif cat == "forward_strategy":
+        w = (rec.get("sample") or {}).get("window")
+        if isinstance(w, (list, tuple)) and len(w) == 2:
+            first, last, source = w[0], w[1], "record sample.window"
+    if not first or not last:
+        return None
+    return {"first": str(first)[:10], "last": str(last)[:10], "source": source}
+
+
 def _build_unified_records(conn: sqlite3.Connection | None) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
     """Build normalized catalog across registry findings, lab runs, and commissioned requests."""
     reg = KR.build_knowledge_registry(conn)
@@ -151,11 +198,14 @@ def _build_unified_records(conn: sqlite3.Connection | None) -> tuple[list[dict[s
     records: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
 
+    periods = _study_period_sources()
+
     def _add(rec: dict[str, Any]) -> None:
         rid = str(rec["id"])
         if rid in seen_ids:
             return
         seen_ids.add(rid)
+        rec["study_period"] = _study_period(rec, periods)
         records.append(_sanitize_json(rec))
 
     # 1. Registry findings (PIT hypotheses, ranges, base rates, forward strategies, closed, full lab, commissioned results, MR2/4/5/6, open questions)
