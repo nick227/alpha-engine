@@ -21,6 +21,7 @@ inventory honest against the API router, the lifecycle stages and the packaged r
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -387,8 +388,8 @@ OUTPUTS: tuple[Output, ...] = (
         "Relative-priority rankings from the retired daily pipeline.",
         "as_of_session", "none", "snapshot rows",
         storage=("ranking_snapshots",), endpoints=("/ranking/top", "/ranking/movers"),
-        consumers=(_c(TP_ENGINE, "display", "rankingRoutes; no frontend caller found"),),
-        notes="Frozen since 2026-11-19.",
+        notes="Rows frozen since 2026-11-19. The evaluation stage writes rankings only for strategies with validated "
+              "forward edge; none has validated, so it writes nothing. Trading Platform readers retired 2026-12-08 (P5).",
     ),
     Output(
         "recommendations", "calculation", "session_calculation", "legacy", "Recommendations",
@@ -397,16 +398,17 @@ OUTPUTS: tuple[Output, ...] = (
         storage=("house_recommendations",),
         endpoints=("/api/recommendations/latest", "/api/recommendations/best", "/api/recommendations/{ticker}",
                    "/api/recommendations/under/{price_cap}"),
-        consumers=(_c("server/src/routes/market.js", "display", "/api/market/bootstrap; no frontend caller found"),
-                   _c("server/src/services/botService.js", "application", "legacy live-broker path")),
+        consumers=(_c("server/src/services/botService.js", "application",
+                      "dormant live-broker path, kept by decision 2026-12-08; display readers retired (P5)"),),
+        notes="Rebuilt on request from rankings and consensus behind recommendation_quality; serves no actionable rows.",
     ),
     Output(
         "consensus", "calculation", "session_calculation", "legacy", "Consensus signals",
         "Weighted consensus across validated strategies. It writes nothing while no strategy validates.",
         "as_of_session", "lifecycle:evaluation", "consensus rows",
         storage=("consensus_signals", "signals"), endpoints=("/api/consensus/signals",),
-        consumers=(_c("server/src/routes/researchRoutes.js", "display"),),
-        notes="No rows since 2026-11-01.",
+        notes="No rows since 2026-05-24. Produced only by the evaluation stage's evidence gate, which writes nothing "
+              "while no strategy validates; it is kept as that gate's output. Trading Platform reader retired 2026-12-08 (P5).",
     ),
     Output(
         "ml_predictions", "calculation", "session_calculation", "legacy", "ML model predictions",
@@ -419,7 +421,8 @@ OUTPUTS: tuple[Output, ...] = (
         "Prediction-run and data health from the retired pipeline. They report FAILED while lifecycle runs succeed.",
         "as_of_session", "none", "runs",
         storage=("prediction_runs",), endpoints=("/api/predictions/runs/latest", "/api/system/data-health"),
-        notes="Superseded by the session record (/api/sessions, P1); responses are marked deprecated.",
+        notes="Superseded by the session record (/api/sessions, P1). The predictions stage still writes run bookkeeping "
+              "to prediction_runs; the endpoints are deprecated and the data health report reads the session record (P5).",
     ),
     Output(
         "legacy_candidate_queue", "calculation", "session_calculation", "legacy", "Candidate queue and trade intents",
@@ -446,7 +449,9 @@ OUTPUTS: tuple[Output, ...] = (
         endpoints=("/api/strategies/catalog", "/api/strategies/{strategy_id}/performance",
                    "/api/strategies/{strategy_id}/stability", "/api/performance/regime", "/admission/changes",
                    "/ticker/{symbol}/performance", "/ticker/{symbol}/why", "/api/engine/calendar"),
-        consumers=(_c("server/src/routes/marketRoutes.js", "display", "admission, performance and calendar proxies"),),
+        consumers=(_c("server/src/services/ai/agentAnalyticalContext.js", "research",
+                      "historical-behaviour tool reads /ticker/{symbol}/performance"),),
+        notes="Rows frozen since 2026-04-14. Display proxies in Trading Platform retired 2026-12-08 (P5).",
     ),
 )
 
@@ -546,6 +551,28 @@ OPERATIONAL_ENDPOINTS: dict[str, str] = {
 }
 
 _BY_ID = {o.output_id: o for o in OUTPUTS}
+
+
+def _template_re(path: str) -> "re.Pattern[str]":
+    return re.compile("^" + re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(path)) + "$")
+
+
+# Endpoints of legacy outputs, matched against request paths: responses carry deprecation headers (P5).
+_LEGACY_ENDPOINTS: tuple[tuple["re.Pattern[str]", str], ...] = tuple(
+    (_template_re(e), o.output_id) for o in OUTPUTS if o.status == "legacy" for e in o.endpoints)
+
+
+def legacy_output_for_path(path: str) -> str | None:
+    """The legacy output a request path serves, or None."""
+    return next((oid for rx, oid in _LEGACY_ENDPOINTS if rx.match(path)), None)
+
+
+def deprecation_headers(path: str) -> dict[str, str]:
+    oid = legacy_output_for_path(path)
+    if oid is None:
+        return {}
+    return {"Deprecation": "true", "Link": '</api/outputs?status=legacy>; rel="deprecation"',
+            "X-Alpha-Engine-Output": f"{oid}; status=legacy"}
 
 
 def get(output_id: str) -> Output:

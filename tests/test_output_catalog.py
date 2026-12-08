@@ -116,3 +116,41 @@ def test_outputs_endpoint_filters(monkeypatch):
     findings = client.get("/api/outputs", params={"family": "finding"}).json()
     assert findings["count"] and all(o["family"] == "finding" for o in findings["outputs"])
     assert client.get("/api/outputs", params={"family": "nope"}).status_code == 422
+
+
+def test_every_legacy_endpoint_is_marked_deprecated_and_nothing_else():
+    for o in O.OUTPUTS:
+        for e in o.endpoints:
+            path = e.replace("{", "x").replace("}", "")
+            assert (O.legacy_output_for_path(path) == o.output_id) == (o.status == "legacy"), (o.output_id, e)
+    for v in O.DERIVED_VIEWS:
+        for e in v.endpoints:
+            assert O.legacy_output_for_path(e.replace("{", "x").replace("}", "")) is None, e
+
+
+def test_legacy_responses_carry_deprecation_headers():
+    pytest.importorskip("httpx")
+    from fastapi import FastAPI
+    from starlette.testclient import TestClient
+
+    import importlib
+
+    read_app = importlib.import_module("app.internal_read_v1.app")
+
+    assert any(m.cls is read_app._LegacyDeprecationMiddleware for m in read_app.app.user_middleware)
+    mini = FastAPI()
+    mini.add_middleware(read_app._LegacyDeprecationMiddleware)
+
+    @mini.get("/api/system/data-health")
+    def _legacy() -> dict:
+        return {}
+
+    @mini.get("/api/outputs")
+    def _current() -> dict:
+        return {}
+
+    client = TestClient(mini)
+    legacy = client.get("/api/system/data-health")
+    assert legacy.headers["Deprecation"] == "true"
+    assert legacy.headers["X-Alpha-Engine-Output"] == "legacy_run_health; status=legacy"
+    assert "Deprecation" not in client.get("/api/outputs").headers
