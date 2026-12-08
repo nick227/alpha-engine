@@ -143,7 +143,8 @@ class LiveBarsScheduler:
 
     def _due(self, now: datetime) -> bool:
         s = read_status(self.db_path) or {}
-        done_today = s.get("state") in ("succeeded", "partial") and str(s.get("finished_at", "")).startswith(now.date().isoformat())
+        # Partial refreshes must retry the same UTC day; only a full success counts as done.
+        done_today = s.get("state") == "succeeded" and str(s.get("finished_at", "")).startswith(now.date().isoformat())
         return now.hour >= UTC_HOUR and not done_today
 
     def _loop(self) -> None:
