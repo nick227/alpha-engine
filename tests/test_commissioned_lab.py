@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import time
+import itertools
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -110,9 +112,13 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from app.internal_read_v1.app import app
 
     with TestClient(app) as client:
+        # Each signature gets its own second: an identical request signed in the same second is byte-identical
+        # (Ed25519 is deterministic) and is correctly rejected as a replay (#116).
+        clock = itertools.count(int(time.time()))
+
         def sign(method: str, path_qs: str, obj: dict | None = None, *, bad_sig: bool = False):
             body = contract.canonical(obj) if obj is not None else b""
-            headers = contract.sign_request(key, "lab-worker-1", method, path_qs, body)
+            headers = contract.sign_request(key, "lab-worker-1", method, path_qs, body, now=next(clock))
             if bad_sig:
                 headers[contract.HEADER_SIGNATURE] = base64.b64encode(b"x" * 64).decode("ascii")
             headers["Content-Type"] = "application/json"
@@ -197,7 +203,10 @@ def test_quotas_lease_recovery_ed25519_auth_and_end_to_end_execution(env, monkey
         past = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat(timespec="seconds")
         raw_conn.execute("UPDATE commissioned_experiments SET lease_expires_at = ? WHERE request_id = ?", (past, req_id))
         raw_conn.commit()
-    reclaim = client.post("/api/research/experiments/worker/claim", headers=ch2, content=cb2)
+    # Resending the earlier signed claim is a replay; the worker signs a new request.
+    assert client.post("/api/research/experiments/worker/claim", headers=ch2, content=cb2).status_code == 401
+    ch3, cb3 = sign("POST", "/api/research/experiments/worker/claim", {"worker_id": "w2"})
+    reclaim = client.post("/api/research/experiments/worker/claim", headers=ch3, content=cb3)
     assert reclaim.status_code == 200
     assert reclaim.json()["claimed"] is True
     assert reclaim.json()["request"]["worker_id"] == "w2"
@@ -232,8 +241,10 @@ def test_quotas_lease_recovery_ed25519_auth_and_end_to_end_execution(env, monkey
     assert pub_json["request_id"] == req_id
     assert pub_json["verdict"] in ("supported", "not_supported", "inconclusive")
 
-    # Idempotent replay -> 200
-    pub2 = client.post("/api/research/experiments/worker/results", headers=ph, content=pb)
+    # The identical signed delivery again is a replay (401); a newly signed re-submission is idempotent (200).
+    assert client.post("/api/research/experiments/worker/results", headers=ph, content=pb).status_code == 401
+    ph2, pb2 = sign("POST", "/api/research/experiments/worker/results", result_payload)
+    pub2 = client.post("/api/research/experiments/worker/results", headers=ph2, content=pb2)
     assert pub2.status_code == 200
     assert pub2.json()["idempotent"] is True
 
