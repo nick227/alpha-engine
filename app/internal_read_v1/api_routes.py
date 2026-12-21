@@ -1646,6 +1646,28 @@ def api_daytrade_outcomes(session: str | None = None) -> dict[str, Any]:
         conn.close()
 
 
+@router.get("/daytrade/earnings")
+def api_daytrade_earnings(symbols: str | None = None) -> dict[str, Any]:
+    """alpha-engine-earnings/v1: known earnings dates (date only) for universe symbols, from 3 days back."""
+    import sqlite3
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    from app.daytrade import earnings as E
+    from app.market_data.intraday_bars import UNIVERSE
+
+    wanted = [s.strip().upper() for s in (symbols or ",".join(UNIVERSE)).split(",") if s.strip()]
+    unknown = [s for s in wanted if s not in UNIVERSE]
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"not in the day-trading universe: {','.join(unknown)}")
+    today = datetime.now(timezone.utc).astimezone(ZoneInfo("America/New_York")).date().isoformat()
+    conn = sqlite3.connect(_db_file(), timeout=30)
+    try:
+        return E.earnings_response(conn, wanted, today)
+    finally:
+        conn.close()
+
+
 @router.get("/daytrade/status")
 def api_daytrade_status() -> dict[str, Any]:
     from app.jobs.daytrade import DaytradeScheduler, read_status
