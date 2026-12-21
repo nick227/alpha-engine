@@ -1589,3 +1589,65 @@ def market_data_observations(request: Request, symbols: str) -> dict[str, Any]:
         return {'observations': observations(_svc(request).store.conn, wanted)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ── Day-trade plans and outcomes (TradeLoom v2) ──
+
+def _session_param(session: str | None) -> str:
+    from datetime import date as _date
+
+    from app.market_data import intraday_bars as _bars
+
+    if not session:
+        raise HTTPException(status_code=422, detail="session is required (YYYY-MM-DD)")
+    try:
+        if _date.fromisoformat(session).isoformat() != session:
+            raise ValueError("noncanonical date")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="session must be YYYY-MM-DD") from exc
+    if session not in _bars.sessions():
+        raise HTTPException(status_code=404, detail="not a trading session")
+    return session
+
+
+@router.get("/daytrade/dayplan")
+def api_daytrade_dayplan(session: str | None = None) -> dict[str, Any]:
+    """alpha-engine-dayplan/v1: the fixed practice menu for a session, frozen once published. 404 = NO_PLAN."""
+    import sqlite3
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    from app.daytrade import dayplan as D
+
+    s = _session_param(session)
+    conn = sqlite3.connect(_db_file(), timeout=30)
+    try:
+        today = datetime.now(timezone.utc).astimezone(ZoneInfo("America/New_York")).date().isoformat()
+        plan = D.dayplan_response(conn, s, today=today)
+    finally:
+        conn.close()
+    if plan is None:
+        raise HTTPException(status_code=404, detail="no plan published for this session")
+    return plan
+
+
+@router.get("/daytrade/outcomes")
+def api_daytrade_outcomes(session: str | None = None) -> dict[str, Any]:
+    """alpha-engine-setup-outcomes/v1: forward outcomes of a published session (empty until scored)."""
+    import sqlite3
+
+    from app.daytrade import dayplan as D
+
+    s = _session_param(session)
+    conn = sqlite3.connect(_db_file(), timeout=30)
+    try:
+        return D.outcomes_response(conn, s)
+    finally:
+        conn.close()
+
+
+@router.get("/daytrade/status")
+def api_daytrade_status() -> dict[str, Any]:
+    from app.jobs.daytrade import DaytradeScheduler, read_status
+
+    return {"enabled": DaytradeScheduler.is_enabled(), **read_status(_db_file())}

@@ -778,6 +778,12 @@ async def _lifespan(app: FastAPI):
     app.state.intraday_bars_scheduler = intraday_bars
     if intraday_bars.is_enabled():
         intraday_bars.start()
+    from app.jobs.daytrade import DaytradeScheduler
+
+    daytrade = DaytradeScheduler(db)
+    app.state.daytrade_scheduler = daytrade
+    if daytrade.is_enabled():
+        daytrade.start()
     from app.jobs.market_data import MarketDataScheduler
     from app.jobs.research_lifecycle import LifecycleScheduler
 
@@ -795,6 +801,7 @@ async def _lifespan(app: FastAPI):
     finally:
         lifecycle.stop()
         market_data.stop()
+        daytrade.stop()
         intraday_bars.stop()
         live_bars.stop()
         scheduler.stop()
