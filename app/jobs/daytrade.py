@@ -9,6 +9,7 @@ Schedule (America/New_York), checked every two minutes:
 - plan: for the next session, as soon as the previous session's bars are stored (the nightly 1-minute job runs at
   23:00 UTC, so normally the evening before). From 07:00 ET on the session day it fetches the menu's bars itself
   if they are still missing. A plan is never published after its first window opens (09:35 ET).
+- earnings: once per New York day, FMP's earnings calendar for the universe (app/daytrade/earnings.py).
 - outcomes: from 16:20 ET on a session day with a plan, fetch the menu's full-market bars (Alpaca serves them
   16 minutes after the fact) and score every prediction. Retries until complete.
 Every run is recorded in /data/daytrade-status.json; failures are recorded, never swallowed.
@@ -27,6 +28,7 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from app.daytrade import dayplan as D
+from app.daytrade import earnings as E
 from app.daytrade import store as DS
 from app.jobs import intraday_bars as bars_job
 from app.jobs import pipeline_control
@@ -98,6 +100,25 @@ def score(db_path: str, session: str) -> dict:
     return rec
 
 
+def refresh_earnings(db_path: str, *, now: datetime | None = None, fetch: Callable[..., list] = E.fetch_fmp) -> dict | None:
+    """Once per New York day. Returns None when not due."""
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(ET).date().isoformat()
+    conn = sqlite3.connect(db_path, timeout=30)
+    try:
+        if not E.due(conn, today):
+            return None
+    finally:
+        conn.close()
+    try:
+        rec = _locked(db_path, lambda conn: E.refresh(conn, today, now=now, fetch=fetch))
+    except Exception as exc:
+        rec = {"state": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]}
+    rec["at"] = now.isoformat()
+    _write_status(db_path, "earnings", rec)
+    return rec
+
+
 def fetch_menu_bars(db_path: str, *, now: datetime | None = None) -> dict:
     return bars_job.incremental(db_path, tickers=D.MENU, now=now, trigger="daytrade")
 
@@ -158,6 +179,9 @@ class DaytradeScheduler:
         while not self._stop.is_set():
             try:
                 did = tick(self.db_path)
+                e = refresh_earnings(self.db_path)
+                if e is not None:
+                    did.append(f"earnings:{e['state']}")
                 if did:
                     logger.info("daytrade: %s", ", ".join(did))
             except Exception as exc:
@@ -183,6 +207,7 @@ def main() -> int:
     mode.add_argument("--publish")
     mode.add_argument("--score")
     mode.add_argument("--status", action="store_true")
+    mode.add_argument("--earnings", action="store_true")
     ap.add_argument("--db", default=os.environ.get("ALPHA_DB_PATH", "data/alpha.db"))
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
@@ -192,6 +217,8 @@ def main() -> int:
         out = publish(a.db, a.publish)
     elif a.score:
         out = score(a.db, a.score)
+    elif a.earnings:
+        out = refresh_earnings(a.db) or {"state": "not_due"}
     else:
         out = read_status(a.db)
     print(json.dumps(out, indent=2, sort_keys=True))

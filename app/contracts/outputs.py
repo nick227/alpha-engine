@@ -164,6 +164,14 @@ OUTPUTS: tuple[Output, ...] = (
         notes="Forward only: predictions frozen before their session. Never merged with the backtest replays.",
     ),
     Output(
+        "daytrade_earnings", "calculation", "reference_dataset", "production", "Earnings dates (day-trading universe)",
+        "alpha-engine-earnings/v1: upcoming and recent earnings dates for the 10-ticker universe from FMP's earnings "
+        "calendar, refreshed once per New York day for [today − 3 days, today + 90 days]. Date only.",
+        "vintage", "daytrade", "rows = universe symbols x reporting dates in the window",
+        storage=("daytrade_earnings", "daytrade_earnings_fetches"), endpoints=("/api/daytrade/earnings",),
+        notes="External reference data (no method). TradeLoom v2 shows it in the measured case against a trade.",
+    ),
+    Output(
         "daytrade_setup_replays", "calculation", "session_calculation", "internal", "Day-trade setup replays",
         "Backtest: every v1 setup replayed on every stored session for the 10-ticker universe, chronologically, "
         "with $0.02/share friction. Summarised into the plan's backtest evidence.",

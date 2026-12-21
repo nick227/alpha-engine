@@ -399,6 +399,7 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api_security", "GET", "/api/securities/{symbol}", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_daytrade_dayplan", "GET", "/api/daytrade/dayplan", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_daytrade_outcomes", "GET", "/api/daytrade/outcomes", "api_smoke", "minimal_empty", "allowed", "normal"),
+    EndpointSpec("api_daytrade_earnings", "GET", "/api/daytrade/earnings", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_daytrade_status", "GET", "/api/daytrade/status", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_summary", "GET", "/api/console/summary", "api_smoke", "minimal_empty", "allowed", "normal"),
     EndpointSpec("api_console_forecasts", "GET", "/api/console/forecasts", "api_smoke", "minimal_empty", "allowed", "normal"),
