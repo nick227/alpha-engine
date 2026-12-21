@@ -43,7 +43,7 @@ TIME_ANCHORS = {
 # How an output is produced. Lifecycle stage names come from app.jobs.research_lifecycle.STAGE_NAMES.
 SCHEDULES = (
     "lifecycle:market_data", "lifecycle:discovery", "lifecycle:predictions", "lifecycle:ranges",
-    "lifecycle:evaluation", "live_bars", "publisher", "on_request", "research_build", "none",
+    "lifecycle:evaluation", "live_bars", "intraday_bars", "publisher", "on_request", "research_build", "none",
 )
 # How a Trading Platform consumer uses an output. Only `application` uses may change a simulated decision.
 USES = ("application", "research", "display", "admin")
@@ -131,6 +131,16 @@ OUTPUTS: tuple[Output, ...] = (
         "as_of_session", "live_bars", "bars written or corrected for the live-bars tickers",
         storage=("price_bars", "/data/live-bars-status.json"),
         notes="Writes into price_bars; kept separate because it runs before the lifecycle.",
+    ),
+    Output(
+        "intraday_bars", "calculation", "session_calculation", "production", "One-minute bars (day-trading universe)",
+        "Full-market (SIP) 1-minute OHLCV with VWAP and trade count for the 10-ticker day-trading universe, "
+        "08:00-17:00 ET; 1-year backfill plus a nightly incremental.",
+        "as_of_session", "intraday_bars", "bars = tickers x minutes inside 08:00-17:00 ET",
+        storage=("intraday_bars", "/data/intraday-bars-status.json"),
+        method="alpaca_bars_1min_v1",
+        notes="Separate table: legacy price_bars rows with timeframe 1m are test fixtures. "
+              "Feeds the setup generator and scorer (TradeLoom v2); no Trading Platform consumer yet.",
     ),
     Output(
         "session_close", "calculation", "session_calculation", "production", "Session close",

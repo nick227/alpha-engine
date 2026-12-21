@@ -772,6 +772,12 @@ async def _lifespan(app: FastAPI):
     app.state.live_bars_scheduler = live_bars
     if live_bars.is_enabled():
         live_bars.start()
+    from app.jobs.intraday_bars import IntradayBarsScheduler
+
+    intraday_bars = IntradayBarsScheduler(db)
+    app.state.intraday_bars_scheduler = intraday_bars
+    if intraday_bars.is_enabled():
+        intraday_bars.start()
     from app.jobs.market_data import MarketDataScheduler
     from app.jobs.research_lifecycle import LifecycleScheduler
 
@@ -789,6 +795,7 @@ async def _lifespan(app: FastAPI):
     finally:
         lifecycle.stop()
         market_data.stop()
+        intraday_bars.stop()
         live_bars.stop()
         scheduler.stop()
         svc.close()
