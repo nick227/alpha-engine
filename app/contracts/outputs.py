@@ -43,7 +43,7 @@ TIME_ANCHORS = {
 # How an output is produced. Lifecycle stage names come from app.jobs.research_lifecycle.STAGE_NAMES.
 SCHEDULES = (
     "lifecycle:market_data", "lifecycle:discovery", "lifecycle:predictions", "lifecycle:ranges",
-    "lifecycle:evaluation", "live_bars", "intraday_bars", "publisher", "on_request", "research_build", "none",
+    "lifecycle:evaluation", "live_bars", "intraday_bars", "daytrade", "publisher", "on_request", "research_build", "none",
 )
 # How a Trading Platform consumer uses an output. Only `application` uses may change a simulated decision.
 USES = ("application", "research", "display", "admin")
@@ -140,7 +140,35 @@ OUTPUTS: tuple[Output, ...] = (
         storage=("intraday_bars", "/data/intraday-bars-status.json"),
         method="alpaca_bars_1min_v1",
         notes="Separate table: legacy price_bars rows with timeframe 1m are test fixtures. "
-              "Feeds the setup generator and scorer (TradeLoom v2); no Trading Platform consumer yet.",
+              "Feeds the day-trade plans, replays and outcomes (daytrade_*).",
+    ),
+    Output(
+        "daytrade_dayplan", "calculation", "session_calculation", "experimental", "Day-trade practice plan",
+        "alpha-engine-dayplan/v1: the three v1 setups (orb, pd_reclaim, vwap_reclaim) on a fixed menu (SPY, QQQ, NVDA) "
+        "for one session: windows, entry/stop/goal rules with the known levels filled in, prior-day levels and the "
+        "typical day, plus each setup's backtest and forward evidence side by side and a verdict.",
+        "as_of_session", "daytrade", "predictions = menu tickers x 3 setups per session",
+        storage=("daytrade_dayplans", "daytrade_predictions", "/data/daytrade-status.json"),
+        endpoints=("/api/daytrade/dayplan",), method="daytrade_setups/v1",
+        notes="Experimental by evidence: the 2025-11..2026-12 replay found no setup with an edge after costs. Not "
+              "selected by past results (owner decision 2026-12-21). TradeLoom v2 shows it as labelled practice "
+              "ideas (display); nothing may act on it automatically until a setup passes the forward rule (§5).",
+    ),
+    Output(
+        "daytrade_setup_outcomes", "calculation", "forward_evaluation", "experimental", "Day-trade setup outcomes",
+        "alpha-engine-setup-outcomes/v1: each published prediction replayed on its session's full-market 1-minute "
+        "bars after the close (basis sip_final): triggered, goal, stopped, closed out or not triggered, with R.",
+        "as_of_session", "daytrade", "outcomes = published predictions x basis",
+        storage=("daytrade_outcomes",), endpoints=("/api/daytrade/outcomes",), method="daytrade_setups/v1",
+        evidence_kind="forward",
+        notes="Forward only: predictions frozen before their session. Never merged with the backtest replays.",
+    ),
+    Output(
+        "daytrade_setup_replays", "calculation", "session_calculation", "internal", "Day-trade setup replays",
+        "Backtest: every v1 setup replayed on every stored session for the 10-ticker universe, chronologically, "
+        "with $0.02/share friction. Summarised into the plan's backtest evidence.",
+        "as_of_session", "daytrade", "replays = tickers x sessions x setups",
+        storage=("daytrade_replays",), method="daytrade_setups/v1", evidence_kind="backtest",
     ),
     Output(
         "session_close", "calculation", "session_calculation", "production", "Session close",
@@ -558,6 +586,7 @@ OPERATIONAL_ENDPOINTS: dict[str, str] = {
     "/api/research/experiments/worker/claim": "commissioned lab worker (signed)",
     "/api/research/experiments/worker/results": "commissioned lab worker (signed)",
     "/api/sync/bars": "signed bar-sync worker",
+    "/api/daytrade/status": "day-trade plan/outcome job status",
 }
 
 _BY_ID = {o.output_id: o for o in OUTPUTS}
