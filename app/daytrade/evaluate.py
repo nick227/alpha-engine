@@ -78,7 +78,9 @@ def wilson_lower(k: int, n: int, z: float = 1.96) -> float | None:
 def evidence(rows: list[dict], *, before: str | None = None) -> dict:
     """Summary of resolved triggers in rows (optionally only sessions before `before`)."""
     use = [r for r in rows if (before is None or r["session"] < before) and r["result"] in ("goal", "stopped", "closed_out")]
-    sessions = {r["session"] for r in rows if before is None or r["session"] < before}
+    seen = [r for r in rows if before is None or r["session"] < before]
+    sessions = {r["session"] for r in seen}
+    stock_days = {(r.get("ticker"), r["session"]) for r in seen}
     n = len(use)
     wins = sum(1 for r in use if r["r"] > 0)
     goals = sum(1 for r in use if r["result"] == "goal")
@@ -88,7 +90,8 @@ def evidence(rows: list[dict], *, before: str | None = None) -> dict:
         "n": n,
         "sessions_seen": len(sessions),
         "independent_sessions": len({r["session"] for r in use}),
-        "trigger_rate": round(n / len(sessions), 4) if sessions else None,
+        "stock_days": len(stock_days),
+        "trigger_rate": round(n / len(stock_days), 4) if stock_days else None,  # triggers per stock per session
         "hit_rate": round(wins / n, 4) if n else None,
         "goal_rate": round(goals / n, 4) if n else None,
         "hit_rate_lower95": round(lower, 4) if lower is not None else None,
