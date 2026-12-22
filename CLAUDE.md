@@ -28,7 +28,9 @@ otherwise.
   The session record (`app/sessions/record.py`, `GET /api/sessions`, spec `docs/contracts/SESSIONS.md`) is the
   engine-health source; the legacy run-health endpoints are deprecated.
 - **Live bars:** `app/jobs/live_bars.py`, 22:00 UTC, for the live-bars tickers.
-- **Research publisher** (separate Railway cron service, every 30 min): `app/research_publication/worker.py`.
+- **Research publisher** (separate Railway service, `app/research_publication/worker.py`): its cron schedule was
+  removed on 2026-12-22 because nothing consumes it while the platform bots are paused. With restart policy NEVER it
+  runs one pass whenever `staging` redeploys, then exits. To restore it, set the cron back to `*/30 * * * *`.
 - **Off in production:** the legacy daily pipeline and scheduler (`ALPHA_PIPELINE_ENABLED=false`). Rankings,
   recommendations, consensus and ML models are **legacy** outputs (see the inventory). Don't build on them.
 - **Startup:** the cutover pre-flight verifies the database before serving (minutes). The port answers
