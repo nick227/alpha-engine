@@ -12,33 +12,35 @@ from typing import Any
 from app.research import correlation_io as IO
 from app.research import correlation_stats as ST
 from app.research import evaluation as EV
-from app.research import warehouse as WH
 from app.research.correlation_spec import SpecError, freeze
 from app.research.pit_features import _commit
-from app.research.series_align import align_pair
-from app.research.series_panel import load_dataset
+from app.research.owner_store import close_all, resolve_dataset
+from app.research.series_align import METHODOLOGY, align_pair
+from app.research.series_panel import PanelError
 
 
 def compare(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
             out_dir: Path | None = None, exposure_path: Path | None = None,
-            persist: bool = True) -> dict[str, Any]:
+            persist: bool = True, versions: dict[str, int] | None = None) -> dict[str, Any]:
     spec = freeze(spec) if "spec_sha256" not in spec else spec
     if spec["kind"] != "compare":
         raise SpecError("compare() requires kind=compare")
     _guard_confirmation(spec, exposure_path)
-    conn = WH.connect(warehouse)
+    left_conn, left = resolve_dataset(spec["left"]["dataset_id"], owner_id=owner_id, warehouse=warehouse)
+    right_conn, right = resolve_dataset(spec["right"]["dataset_id"], owner_id=owner_id, warehouse=warehouse)
     try:
-        left = load_dataset(conn, spec["left"]["dataset_id"], owner_id=owner_id)
-        right = load_dataset(conn, spec["right"]["dataset_id"], owner_id=owner_id)
-        panel = align_pair(conn, spec["left"]["dataset_id"], spec["right"]["dataset_id"], spec,
+        _guard_descriptive(spec, left, right)
+        panel = align_pair(left_conn, spec["left"]["dataset_id"], spec["right"]["dataset_id"], spec,
                            owner_id=owner_id, left_entity=spec["left"].get("entity", ""),
-                           right_entity=spec["right"].get("entity", ""))
+                           right_entity=spec["right"].get("entity", ""),
+                           left_conn=left_conn, right_conn=right_conn, versions=versions)
     finally:
-        conn.close()
+        close_all(left_conn, right_conn)
     rows = _family(panel, spec)
     _adjust(rows, method="holm")
     findings = [_finding(spec, row) for row in rows]
-    payload = _payload(spec, warehouse, panel, findings, owner_id, kind="compare")
+    payload = _payload(spec, warehouse, panel, findings, owner_id, kind="compare", recs=[left, right],
+                       versions=versions)
     if persist:
         dest = out_dir or IO.out_dir_for(spec["id"], [left, right], owner_id)
         IO.write_json(dest / "finding.json", payload)
@@ -53,34 +55,48 @@ def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
         raise SpecError("discover() requires kind=discover")
     if spec["mode"] != "exploratory":
         raise SpecError("discover is exploratory; confirmation needs untouched data")
-    conn = WH.connect(warehouse)
-    recs = [load_dataset(conn, spec["left"]["dataset_id"], owner_id=owner_id)]
+    left_conn, left_rec = resolve_dataset(spec["left"]["dataset_id"], owner_id=owner_id, warehouse=warehouse)
+    recs = [left_rec]
     associations = []
+    opened = [left_conn]
     try:
         for item in spec["collection"]:
-            recs.append(load_dataset(conn, item["dataset_id"], owner_id=owner_id))
+            right_conn, right_rec = resolve_dataset(item["dataset_id"], owner_id=owner_id, warehouse=warehouse)
+            opened.append(right_conn)
+            recs.append(right_rec)
             pair_spec = dict(spec)
             pair_spec["kind"] = "compare"
+            pair_spec["mode"] = "exploratory"
             pair_spec["right"] = item
-            panel = align_pair(conn, spec["left"]["dataset_id"], item["dataset_id"], pair_spec,
+            panel = align_pair(left_conn, spec["left"]["dataset_id"], item["dataset_id"], pair_spec,
                                owner_id=owner_id, left_entity=spec["left"].get("entity", ""),
-                               right_entity=item.get("entity", ""))
+                               right_entity=item.get("entity", ""),
+                               left_conn=left_conn, right_conn=right_conn)
             for row in _family(panel, spec):
                 row["right_dataset_id"] = item["dataset_id"]
                 associations.append(row)
             _record_pair(spec, item["dataset_id"], exposure_path)
     finally:
-        conn.close()
+        close_all(*opened)
     _adjust(associations, method="bh")
     payload = _payload(spec, warehouse, {"coverage": {}, "left_meta": {}, "right_meta": {},
                                          "publication": {}, "frequency": None},
-                       associations, owner_id, kind="discover")
+                       associations, owner_id, kind="discover", recs=recs)
     payload["associations"] = [_assoc(spec, row) for row in associations]
     payload["finding_sha256"] = IO.finding_sha256(payload)
     if persist:
         dest = out_dir or IO.out_dir_for(spec["id"], recs, owner_id)
         IO.write_json(dest / "discovery.json", payload)
     return payload
+
+
+def _guard_descriptive(spec: dict[str, Any], left: dict[str, Any], right: dict[str, Any]) -> None:
+    if spec.get("mode") != "confirmatory":
+        return
+    bad = [r["dataset_id"] for r in (left, right)
+           if (r.get("knowable") or "") in {"unknown_availability", "descriptive_only"}]
+    if bad:
+        raise PanelError("confirmatory Compare requires point-in-time availability: " + ",".join(bad))
 
 
 def _guard_confirmation(spec: dict[str, Any], exposure_path: Path | None) -> None:
@@ -136,7 +152,9 @@ def _assoc(spec: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
             "market_pattern": False, "mode": "exploratory"}
 
 
-def _payload(spec, warehouse, panel, findings, owner_id, *, kind: str) -> dict[str, Any]:
+def _payload(spec, warehouse, panel, findings, owner_id, *, kind: str,
+             recs: list[dict[str, Any]] | None = None,
+             versions: dict[str, int] | None = None) -> dict[str, Any]:
     uses_etf = any(str(s.get("dataset_id", "")).startswith("etf:")
                    for s in (spec.get("left"), spec.get("right"), *(spec.get("collection") or [])) if s)
     payload = {
@@ -144,13 +162,21 @@ def _payload(spec, warehouse, panel, findings, owner_id, *, kind: str) -> dict[s
         "executed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "code_commit": _commit(), "promotion": spec["promotion"],
         "research_period": spec["research_period"], "holdout": spec.get("holdout") or {},
-        "owner_id": owner_id, "inputs": IO.input_hashes(warehouse, uses_etf),
+        "owner_id": owner_id, "inputs": IO.input_hashes(
+            warehouse, uses_etf, owner_id=owner_id, datasets=recs, versions=versions),
         "left": panel.get("left_meta"), "right": panel.get("right_meta"),
         "frequency": panel.get("frequency"), "coverage": panel.get("coverage"),
         "publication": panel.get("publication"),
+        "methodology": panel.get("methodology") or METHODOLOGY,
+        "pit_status": panel.get("pit_status") or "pit_validated",
+        "sample": (panel.get("coverage") or {}).get("sample"),
         "findings": findings if kind == "compare" else [],
         "verdict_counts": _counts(findings) if kind == "compare" else {},
     }
+    if payload.get("pit_status") == "descriptive_only":
+        payload["research_claim"] = "descriptive_only"
+    else:
+        payload["research_claim"] = "pit_validated"
     payload["finding_sha256"] = IO.finding_sha256(payload)
     return payload
 
@@ -168,7 +194,6 @@ def _record_pair(spec: dict[str, Any], right_id: str, exposure_path: Path | None
         "discover_id": spec["id"], "left": spec["left"]["dataset_id"], "right": right_id,
         "start": period["start"], "end": period["end"], "spec_sha256": spec["spec_sha256"],
     }, exposure_path or IO.EXPOSURE)
-
 
 if __name__ == "__main__":
     from app.research.correlation_cli import main

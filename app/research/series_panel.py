@@ -1,6 +1,7 @@
 """PIT series panels: load, aggregate by declared semantics, transform, align. Domain-independent."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import numpy as np
@@ -42,12 +43,25 @@ def native_panel(conn, rec: dict[str, Any], *, entity: str = "") -> pd.DataFrame
         bars = pd.read_parquet(ETF_BARS)
         frame = pd.DataFrame({
             "applies_at": bars["d"].astype(str), "available_at": bars["d"].astype(str),
-            "value": bars[ticker].astype(float),
+            "value": bars[ticker].astype(float), "vintage": bars["d"].astype(str),
         })
         return frame.dropna()
+    from app.research.series_states import load_rows
+
     dataset_id = rec["dataset_id"]
-    series = dataset_id.split(":", 1)[1] if dataset_id.startswith("alfred:") else dataset_id
-    return O.load(conn, series, entity)
+    prov = rec.get("provenance") or {}
+    if isinstance(prov, str):
+        prov = json.loads(prov or "{}")
+    series = rec.get("series") or prov.get("series") or (
+        dataset_id.split(":", 1)[1] if dataset_id.startswith("alfred:") else dataset_id)
+    if entity == "" and rec.get("entity"):
+        entity = rec["entity"]
+    if entity == "":
+        ents = [r[0] for r in conn.execute(
+            "SELECT DISTINCT entity FROM observations WHERE series = ?", (series,))]
+        if len(ents) > 1 or (len(ents) == 1 and ents[0] != ""):
+            raise PanelError(f"{dataset_id} has an entity dimension; select entity")
+    return load_rows(conn, series, entity)
 
 
 def pit_values(rows: pd.DataFrame, calendar: list[str], *, knowable: str) -> pd.Series:

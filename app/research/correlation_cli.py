@@ -55,12 +55,21 @@ def rerun(study_dir: Path, *, warehouse: Path | None = None) -> dict:
     if spec["spec_sha256"] != recorded["spec_sha256"]:
         raise SystemExit("spec hash mismatch")
     wh = warehouse or DB
-    hashes = IO.input_hashes(wh, "etf_bars_sha256" in recorded["inputs"])
+    recs = [r for r in (recorded.get("left"), recorded.get("right")) if r]
+    hashes = IO.input_hashes(wh, "etf_bars_sha256" in recorded["inputs"],
+                             owner_id=recorded.get("owner_id") or "", datasets=recs)
+    versions = (recorded.get("inputs") or {}).get("dataset_versions")
+    if versions:
+        hashes["dataset_version_hashes"] = IO._version_hashes(recorded.get("owner_id") or "", versions)
+        hashes.pop("private_logical_sha256", None)
     for key, digest in hashes.items():
+        if key == "private_logical_sha256":
+            continue
         if recorded["inputs"].get(key) != digest:
             raise SystemExit("snapshot hash mismatch")
     fn = C.compare if spec["kind"] == "compare" else C.discover
-    fresh = fn(spec, warehouse=wh, owner_id=recorded.get("owner_id") or "", persist=False)
+    fresh = fn(spec, warehouse=wh, owner_id=recorded.get("owner_id") or "", persist=False,
+               **({"versions": versions} if spec["kind"] == "compare" else {}))
     if fresh["finding_sha256"] != recorded["finding_sha256"]:
         raise SystemExit("rerun hash diverged")
     return {"reproduced": True, "finding_sha256": fresh["finding_sha256"]}

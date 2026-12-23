@@ -55,10 +55,41 @@ def overlaps_exposure(left: str, right: str, start: str, end: str, path: Path = 
     return False
 
 
-def input_hashes(warehouse: Path, uses_etf: bool) -> dict[str, str]:
+def input_hashes(warehouse: Path, uses_etf: bool, *, owner_id: str = "",
+                 datasets: list[dict[str, Any]] | None = None,
+                 versions: dict[str, Any] | None = None) -> dict[str, Any]:
     from app.research.series_panel import ETF_BARS
 
-    out = {"observations_logical_sha256": logical_sha256(warehouse)}
+    out: dict[str, Any] = {"observations_logical_sha256": logical_sha256(warehouse)}
     if uses_etf:
         out["etf_bars_sha256"] = content_sha256(ETF_BARS)
+    private = [d for d in (datasets or []) if (d.get("visibility") or "catalog") == "private"]
+    if private:
+        from app.research.owner_store import owner_db, parse_provenance
+
+        out["private_logical_sha256"] = logical_sha256(owner_db(owner_id))
+        versions = versions or {d["dataset_id"]: parse_provenance(d).get("version") for d in private}
+        out["dataset_versions"] = versions
+        out["dataset_version_hashes"] = _version_hashes(owner_id, versions)
     return out
+
+
+def _version_hashes(owner_id: str, versions: dict[str, Any]) -> dict[str, str]:
+    import hashlib
+    from app.research.owner_store import connect_owner
+
+    conn = connect_owner(owner_id)
+    try:
+        out = {}
+        for dataset_id, version in versions.items():
+            series = f"{dataset_id}#v{int(version)}"
+            h = hashlib.sha256()
+            for row in conn.execute(
+                "SELECT entity, applies_at, available_at, value, vintage FROM observations "
+                "WHERE series = ? ORDER BY entity, applies_at, vintage", (series,)
+            ):
+                h.update(repr(tuple(row)).encode())
+            out[dataset_id] = h.hexdigest()
+        return out
+    finally:
+        conn.close()

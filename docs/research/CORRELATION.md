@@ -1,4 +1,4 @@
-# Correlation engine (MR 3)
+# Correlation engine (MR 3 / v2 panel)
 
 Compare and Discover are the only caller-facing operations. Neither assumes a financial asset.
 
@@ -17,11 +17,18 @@ Event studies are unchanged.
 ## Alignment and transforms
 
 - Join on knowable time. ALFRED uses `available_at < session`. ETF bars use session close.
+- Methodology is `correlation/v2`. An observation updates when identity (`applies_at`, `vintage`, `available_at`) changes. Equal values alone are not updates.
+- Carry-forward sessions keep the last knowable level. They are not zero changes.
+- A new vintage with the same numeric value is a true zero change.
+- Change transforms pair on shared update anchors and measure the PIT level change across that interval. Daily one-session returns are not mixed with multi-session publication gaps.
+- Coverage reports paired, updated, carried-forward and missing counts separately. Those counts are not statistically independent sample sizes.
 - Mixed frequencies align to the coarser native frequency.
 - Aggregation is declared per Dataset: `last`, `sum`, `mean`, `published`, `count`.
 - Transforms are recorded in the spec: `level`, `diff`, `pct_change`, `rate_pp`, `rate_bp`, `count_change`.
 - Confirmatory Compare uses the recorded change transform. Levels are a shared-trend diagnostic.
+- Unknown availability is descriptive-only. Confirmatory Compare requires declared point-in-time availability.
 - Research periods and holdout locks come from the spec. December 2023 is a market-research lock, not an engine constant.
+- The original WTI–XLE Finding is `wti_xle_v1` and is superseded by `wti_xle_v2`.
 
 ## Lags and missing periods
 
@@ -42,11 +49,11 @@ Private Datasets are visible only to their `owner_id`. Their artifacts write und
 ## Commands
 
 ```
-python -m app.research.correlation compare --spec wti_xle_v1.yaml
+python -m app.research.correlation compare --spec wti_xle_v2.yaml
 python -m app.research.correlation compare --spec rain_rides_v1.yaml
-python -m app.research.correlation rerun --dir ~/alpha-research/warehouse/comparisons/wti_xle_v1
+python -m app.research.correlation rerun --dir ~/alpha-research/warehouse/comparisons/wti_xle_v2
 ```
 
 ## Outstanding
 
-MR 4: CSV/Excel/JSON ingest, column mapping, date parsing, preview, quality validation. User datasets stay private by default.
+MR 5: demonstrate Compare and Discover across the existing catalog. CadenceDesk Explore stays later.

@@ -46,6 +46,7 @@ Bars stay in `pit.db` / ETF cache. Railway serves compact Findings.
 | `app/research/observations.py` | `asof()` and ALFRED load |
 | `app/research/event_study.py` | Frozen Study execution and Findings |
 | `app/research/correlation.py` | Compare and Discover |
+| `app/research/import_lifecycle.py` | Private dataset preview, import and lifecycle |
 | `research/studies/` | Versioned Study specifications |
 | `research/comparisons/` | Versioned Compare and Discover specifications |
 | `config/research_series.yaml` | Lab join registry |
@@ -77,7 +78,8 @@ python -m pytest -q tests/test_research_warehouse.py tests/test_research_conditi
 3. MR 2 event-study engine (`EVENT_STUDY.md`): frozen WTI shock family plus a synthetic Event Study
 4. Track B dataset inventory (`DATASET_INVENTORY.md`) runs in parallel
 5. MR 3 correlation engine (`CORRELATION.md`)
-6. MR 4 dataset import; CadenceDesk Explore stays later
+6. MR 4 dataset import (`DATASET_IMPORT.md`); CadenceDesk Explore stays later
+7. MR 5 catalog breadth for Compare and Discover
 
 Holdout stays locked. Agents do not open it.
 
