@@ -27,13 +27,23 @@ class DatasetSpec:
     frequency: str = ""
     provenance: dict[str, Any] = field(default_factory=dict)
     quality_policy: dict[str, Any] = field(default_factory=dict)
+    owner_id: str = ""
+    visibility: str = "catalog"
+    source_kind: str = "warehouse"
+    aggregation: str = ""
+    default_transform: str = ""
+    max_rows: int | None = None
+    max_bytes: int | None = None
 
     def as_row(self) -> dict[str, Any]:
         return {
             "dataset_id": self.dataset_id, "kind": self.kind, "knowable": self.knowable,
             "licence": self.licence, "unit": self.unit, "geography": self.geography,
             "frequency": self.frequency, "provenance": self.provenance,
-            "quality_policy": self.quality_policy,
+            "quality_policy": self.quality_policy, "owner_id": self.owner_id,
+            "visibility": self.visibility, "source_kind": self.source_kind,
+            "aggregation": self.aggregation, "default_transform": self.default_transform,
+            "max_rows": self.max_rows, "max_bytes": self.max_bytes,
         }
 
 

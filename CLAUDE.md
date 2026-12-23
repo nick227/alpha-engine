@@ -44,6 +44,7 @@ otherwise.
 - **Empirical research foundation:** Datasets, Observations, Events, Conditions, Occurrences, Studies and Findings.
   Read `docs/research/RESEARCH_FOUNDATION.md` before changing the warehouse, adapters, or event studies.
   Event-study execution, frozen specs, and outstanding `within`/adapter gaps: `docs/research/EVENT_STUDY.md`.
+  Compare/Discover correlation engine: `docs/research/CORRELATION.md`.
   Dataset acquisition candidates: `docs/research/DATASET_INVENTORY.md`.
 
 ## Securities

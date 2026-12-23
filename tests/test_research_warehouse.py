@@ -69,6 +69,9 @@ def test_seed_catalog_covers_alfred_wiki_and_sec(tmp_path: Path) -> None:
     ids = {r[0] for r in conn.execute("SELECT dataset_id FROM datasets")}
     assert n >= 3
     assert "alfred:DCOILWTICO" in ids and "wiki_pageviews" in ids and "sec_edgar_xbrl" in ids
+    assert "etf:SPY" in ids and "etf:XLE" in ids
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(datasets)")}
+    assert {"owner_id", "visibility", "aggregation", "default_transform"} <= cols
     conn.close()
 
 

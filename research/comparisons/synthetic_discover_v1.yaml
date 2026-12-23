@@ -1,0 +1,40 @@
+id: synthetic_discover_v1
+kind: discover
+mode: exploratory
+frozen_at: "2026-12-23"
+
+left:
+  dataset_id: synth:rainfall
+  transform: diff
+
+collection:
+  - dataset_id: synth:ridership
+    transform: count_change
+  - dataset_id: synth:noise
+    transform: diff
+
+research_period:
+  start: "2018-01-01"
+  end: "2019-12-31"
+
+holdout:
+  lock_from: "2020-01-01"
+  source: synthetic fixture
+  access: forbidden
+
+methods: [pearson, spearman]
+lags: [0, 1]
+
+validation:
+  min_n: 40
+  alpha: 0.05
+  min_abs_r: 0.0
+  block: 7
+  rolling_window: 30
+  require_ci_excludes_zero: false
+  require_rolling_sign: false
+  multiple_testing: bh_across_collection
+
+promotion:
+  allowed: false
+  reason: Correlation results never feed predictions, trading recommendations or execution.

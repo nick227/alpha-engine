@@ -26,6 +26,8 @@ Define internal terms and implementation-specific concepts used in audit/archite
 - **Study**: One frozen evaluation of a Hypothesis.
 - **Finding**: The record every completed Study produces, including negative and insufficient-sample results.
 - **Market Pattern**: A Finding that met its registered validation criteria.
+- **Compare**: Correlate two selected Datasets under a frozen specification.
+- **Discover**: Explore associations between one Dataset and a declared collection. Exploratory by default.
 - **Deduplication**: Prevention of identical/near-identical events entering the pipeline.
 - **Continuous learner**: Component that updates performance/weights based on outcomes.
 - **Promotion engine**: Component that promotes/demotes strategy configurations (champions/challengers).

@@ -94,6 +94,8 @@ def ensure(conn: sqlite3.Connection) -> None:
     if "ingested_at" not in _columns(conn, "observations"):
         conn.execute("ALTER TABLE observations ADD COLUMN ingested_at TEXT")
     conn.executescript(EXTRA_DDL)
+    from app.research.warehouse_catalog import ensure_dataset_columns
+    ensure_dataset_columns(conn, _columns(conn, "datasets"))
 
 
 def connect(path: Path = DB) -> sqlite3.Connection:
@@ -138,13 +140,15 @@ def write_events(conn: sqlite3.Connection, rows: Iterable[dict[str, Any]], *, in
 
 
 def upsert_dataset(conn: sqlite3.Connection, spec: dict[str, Any]) -> None:
-    conn.execute(
-        "INSERT OR REPLACE INTO datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (spec["dataset_id"], spec["kind"], spec.get("licence", ""), spec["knowable"],
-         spec.get("unit", ""), spec.get("geography", ""), spec.get("frequency", ""),
-         json.dumps(spec.get("provenance") or {}, sort_keys=True),
-         json.dumps(spec.get("quality_policy") or {}, sort_keys=True), _now()),
-    )
+    from app.research.warehouse_catalog import upsert_dataset as upsert
+
+    upsert(conn, spec, now=_now())
+
+
+def get_dataset(conn: sqlite3.Connection, dataset_id: str) -> dict[str, Any] | None:
+    from app.research.warehouse_catalog import get_dataset as get
+
+    return get(conn, dataset_id)
 
 
 def watermarks(conn: sqlite3.Connection) -> dict[str, Any]:
