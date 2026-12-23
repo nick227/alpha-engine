@@ -39,6 +39,8 @@ Already in `observations.db`: ALFRED vintages for selected FRED series, SEC XBRL
 
 ## Next acquisition after MR 2
 
+Adapters for these sources are still outstanding. MR 2 Studies read the existing warehouse only.
+
 1. EIA daily energy series, with an explicit availability rule
 2. GDELT events, mapping event date to `applies_at` and DATEADDED/file time to `available_at`
 3. ALFRED expansion: retail sales, PCE, additional BLS/BEA mirrors

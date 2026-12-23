@@ -7,7 +7,7 @@ import pytest
 
 from app.research import observations as O
 from app.research import warehouse as WH
-from app.research.conditions import ConditionError, parse
+from app.research.conditions import ConditionError, UnsupportedCondition, parse
 from app.research.occurrences import match
 
 SESSIONS = [f"2024-04-{d:02d}" for d in range(1, 31) if d not in {6, 7, 13, 14, 20, 21, 27, 28}]
@@ -32,6 +32,16 @@ def test_parse_compound_sequence_geo_and_rejects_unknown_kind() -> None:
         parse({"kind": "recipe"})
     with pytest.raises(ConditionError):
         parse({"kind": "observation", "series": "X", "threshold_kind": "sigma", "transform": "level"})
+    parse({"kind": "within", "lookback_sessions": 5,
+           "child": {"kind": "event", "dataset_id": "x", "event_type": "a"}})
+
+
+def test_within_matching_fails_closed(tmp_path: Path) -> None:
+    conn = WH.connect(tmp_path / "obs.db")
+    with pytest.raises(UnsupportedCondition, match="within matching is not implemented"):
+        match(conn, {"kind": "within", "lookback_sessions": 5,
+                     "child": {"kind": "event", "dataset_id": "x", "event_type": "a"}}, SESSIONS)
+    conn.close()
 
 
 def test_delayed_release_is_an_occurrence_on_the_availability_session(tmp_path: Path) -> None:

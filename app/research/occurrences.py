@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from app.research import observations as O
-from app.research.conditions import parse
+from app.research.conditions import UnsupportedCondition, parse
 
 
 def match(conn: sqlite3.Connection, spec: dict[str, Any], sessions: list[str]) -> list[dict[str, Any]]:
@@ -39,8 +39,9 @@ def _match(conn: sqlite3.Connection, cond: dict[str, Any], sessions: list[str]) 
         child["geography"] = cond["geography"]
         return _match(conn, parse(child), sessions)
     if kind == "within":
-        hits = _match(conn, cond["child"], sessions)
-        return hits
+        raise UnsupportedCondition(
+            "within matching is not implemented; refusing to evaluate the child as if the window succeeded"
+        )
     if kind == "sequence":
         return _sequence(conn, cond, sessions)
     raise ValueError(kind)

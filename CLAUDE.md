@@ -43,6 +43,7 @@ otherwise.
 - **Holdout:** locked from 2026-05-28; agents may not access it.
 - **Empirical research foundation:** Datasets, Observations, Events, Conditions, Occurrences, Studies and Findings.
   Read `docs/research/RESEARCH_FOUNDATION.md` before changing the warehouse, adapters, or event studies.
+  Event-study execution, frozen specs, and outstanding `within`/adapter gaps: `docs/research/EVENT_STUDY.md`.
   Dataset acquisition candidates: `docs/research/DATASET_INVENTORY.md`.
 
 ## Securities

@@ -26,6 +26,14 @@ class ConditionError(ValueError):
     pass
 
 
+class UnsupportedCondition(ConditionError):
+    """The kind parses, but matching is not implemented. Callers must not treat this as a successful evaluation."""
+
+
+IMPLEMENTED_KINDS = frozenset({"observation", "event", "all", "any", "sequence", "geo"})
+UNSUPPORTED_KINDS = frozenset({"within"})
+
+
 def parse(spec: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(spec, dict) or "kind" not in spec:
         raise ConditionError("condition needs a kind")

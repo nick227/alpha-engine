@@ -1,0 +1,84 @@
+id: wti_shock_v1
+version: 1
+family: wti_shock
+frozen_at: "2026-12-23"
+statement_note: Positive and negative WTI shocks are separate hypotheses. Direction must match the occurrence definition.
+
+clock:
+  strict: true
+  occurrence_session: first session after available_at
+
+availability:
+  series: DCOILWTICO
+  contemporaneous_from: "2011-04-06"
+  note: ALFRED vintages before this date share a late first vintage and are excluded from confirmatory tests.
+
+study_period:
+  start: "2011-04-07"
+  end: "2023-11-30"
+
+holdout:
+  lock_from: "2023-12-01"
+  source: sandbox_v1 last 36 months
+  access: forbidden
+
+condition_defaults:
+  kind: observation
+  series: DCOILWTICO
+  entity: ""
+  transform: change
+  lookback: 5
+  threshold_kind: sigma
+  threshold: 2.0
+  vol_lookback: 63
+  strict: true
+
+hypotheses:
+  - id: wti_up_shock
+    statement: After a positive WTI shock knowable at the session, subsequent excess returns are positive for XLE and negative for XLY and XLI.
+    condition:
+      id: wti_up_shock
+      comparator: gte
+    expected_excess:
+      XLE: positive
+      XLY: negative
+      XLI: negative
+  - id: wti_down_shock
+    statement: After a negative WTI shock knowable at the session, subsequent excess returns are negative for XLE and positive for XLY and XLI.
+    condition:
+      id: wti_down_shock
+      comparator: lte
+      threshold: -2.0
+    expected_excess:
+      XLE: negative
+      XLY: positive
+      XLI: positive
+
+outcomes:
+  source: etf_bars
+  path_role: etf_bars
+  assets: [XLE, XLY, XLI]
+  benchmark: SPY
+  horizons: [5, 21]
+  excess: true
+  return: close_to_close
+
+baseline:
+  kind: non_occurrence_sessions
+  same_horizon: true
+
+validation:
+  min_independent: 15
+  thin_to_horizon: true
+  holm_alpha: 0.05
+  require_ci_excludes_zero: true
+  require_split_half_same_sign: true
+  require_direction_match: true
+  multiple_testing: holm_across_family
+
+promotion:
+  allowed: false
+  reason: Findings never feed trading calculations or execution.
+
+reproducibility:
+  record: [spec_sha256, observations_logical_sha256, outcomes_sha256, code_commit]

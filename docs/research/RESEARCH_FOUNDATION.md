@@ -44,6 +44,8 @@ Bars stay in `pit.db` / ETF cache. Railway serves compact Findings.
 | `app/research/conditions.py` | Condition language |
 | `app/research/occurrences.py` | Point-in-time matching |
 | `app/research/observations.py` | `asof()` and ALFRED load |
+| `app/research/event_study.py` | Frozen Study execution and Findings |
+| `research/studies/` | Versioned Study specifications |
 | `config/research_series.yaml` | Lab join registry |
 
 Studies read the warehouse. Adapters fetch. The study engine does not call sources.
@@ -51,6 +53,8 @@ Studies read the warehouse. Adapters fetch. The study engine does not call sourc
 ## Condition language
 
 Kinds: `observation`, `event`, `all`, `any`, `sequence`, `within`, `geo`.
+
+`within` parses and is not matched. `occurrences.match` raises `UnsupportedCondition`. Do not treat a `within` child as evaluated.
 
 Positive and negative moves are separate Conditions. Hypothesis direction must match the Occurrence definition.
 
@@ -60,16 +64,17 @@ Positive and negative moves are separate Conditions. Hypothesis direction must m
 python -m app.research.warehouse ensure|status|snapshot
 python -m app.research.dataset_adapter list
 FRED_API_KEY=... python -m app.research.dataset_adapter ingest alfred --series DCOILWTICO --start 2014-01-01
-python -m pytest -q tests/test_research_warehouse.py tests/test_research_conditions.py tests/test_research_dataset.py
+python -m app.research.event_study run --spec wti_shock_v1.yaml
+python -m pytest -q tests/test_research_warehouse.py tests/test_research_conditions.py tests/test_research_dataset.py tests/test_research_event_study.py
 ```
 
 ## MR sequence
 
 1. MR 1 observation infrastructure (this document)
 2. Review architecture
-3. MR 2 first Study: oil shocks, registered separately for up and down moves
+3. MR 2 event-study engine (`EVENT_STUDY.md`): frozen WTI shock family plus a synthetic Event Study
 4. Track B dataset inventory (`DATASET_INVENTORY.md`) runs in parallel
-5. CadenceDesk UI and automated hypothesis generation stay later
+5. CadenceDesk UI, user datasets, correlation analysis, and automated hypothesis generation stay later
 
 Holdout stays locked. Agents do not open it.
 
