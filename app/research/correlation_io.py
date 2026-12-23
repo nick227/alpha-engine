@@ -15,7 +15,8 @@ EXPOSURE = OUT / "exposure.json"
 
 
 def finding_sha256(payload: dict[str, Any]) -> str:
-    body = {k: v for k, v in payload.items() if k not in {"executed_at", "finding_sha256", "code_commit"}}
+    skip = {"executed_at", "finding_sha256", "code_commit", "charts", "execution_seconds"}
+    body = {k: v for k, v in payload.items() if k not in skip}
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 

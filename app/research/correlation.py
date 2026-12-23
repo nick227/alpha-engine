@@ -15,6 +15,7 @@ from app.research import evaluation as EV
 from app.research.correlation_spec import SpecError, freeze
 from app.research.pit_features import _commit
 from app.research.owner_store import close_all, resolve_dataset
+from app.research.result_io import chart_from_panel, write_compare_result
 from app.research.series_align import METHODOLOGY, align_pair
 from app.research.series_panel import PanelError
 
@@ -44,50 +45,16 @@ def compare(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
     if persist:
         dest = out_dir or IO.out_dir_for(spec["id"], [left, right], owner_id)
         IO.write_json(dest / "finding.json", payload)
+        write_compare_result(dest, payload, chart_from_panel(panel))
     return payload
 
 
 def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
              out_dir: Path | None = None, exposure_path: Path | None = None,
              persist: bool = True) -> dict[str, Any]:
-    spec = freeze(spec) if "spec_sha256" not in spec else spec
-    if spec["kind"] != "discover":
-        raise SpecError("discover() requires kind=discover")
-    if spec["mode"] != "exploratory":
-        raise SpecError("discover is exploratory; confirmation needs untouched data")
-    left_conn, left_rec = resolve_dataset(spec["left"]["dataset_id"], owner_id=owner_id, warehouse=warehouse)
-    recs = [left_rec]
-    associations = []
-    opened = [left_conn]
-    try:
-        for item in spec["collection"]:
-            right_conn, right_rec = resolve_dataset(item["dataset_id"], owner_id=owner_id, warehouse=warehouse)
-            opened.append(right_conn)
-            recs.append(right_rec)
-            pair_spec = dict(spec)
-            pair_spec["kind"] = "compare"
-            pair_spec["mode"] = "exploratory"
-            pair_spec["right"] = item
-            panel = align_pair(left_conn, spec["left"]["dataset_id"], item["dataset_id"], pair_spec,
-                               owner_id=owner_id, left_entity=spec["left"].get("entity", ""),
-                               right_entity=item.get("entity", ""),
-                               left_conn=left_conn, right_conn=right_conn)
-            for row in _family(panel, spec):
-                row["right_dataset_id"] = item["dataset_id"]
-                associations.append(row)
-            _record_pair(spec, item["dataset_id"], exposure_path)
-    finally:
-        close_all(*opened)
-    _adjust(associations, method="bh")
-    payload = _payload(spec, warehouse, {"coverage": {}, "left_meta": {}, "right_meta": {},
-                                         "publication": {}, "frequency": None},
-                       associations, owner_id, kind="discover", recs=recs)
-    payload["associations"] = [_assoc(spec, row) for row in associations]
-    payload["finding_sha256"] = IO.finding_sha256(payload)
-    if persist:
-        dest = out_dir or IO.out_dir_for(spec["id"], recs, owner_id)
-        IO.write_json(dest / "discovery.json", payload)
-    return payload
+    from app.research.correlation_discover import discover as run
+    return run(spec, warehouse=warehouse, owner_id=owner_id, out_dir=out_dir,
+               exposure_path=exposure_path, persist=persist)
 
 
 def _guard_descriptive(spec: dict[str, Any], left: dict[str, Any], right: dict[str, Any]) -> None:

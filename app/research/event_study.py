@@ -38,6 +38,8 @@ def execute(spec: dict[str, Any], *, warehouse: Path, sessions: list[str],
     payload = _payload(spec, warehouse, outcomes_sha256, occ_by_hyp, findings)
     if out_dir is not None:
         _persist(payload, spec, warehouse, out_dir, archive=archive)
+        from app.research.result_io import write_event_result
+        write_event_result(out_dir, payload)
     return payload
 
 

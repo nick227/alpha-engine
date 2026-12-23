@@ -52,8 +52,11 @@ Private Datasets are visible only to their `owner_id`. Their artifacts write und
 python -m app.research.correlation compare --spec wti_xle_v2.yaml
 python -m app.research.correlation compare --spec rain_rides_v1.yaml
 python -m app.research.correlation rerun --dir ~/alpha-research/warehouse/comparisons/wti_xle_v2
+python -m app.research.catalog_discover --study discover_wti_catalog_v1 --left alfred:DCOILWTICO --start 2011-04-07 --end 2023-11-30
 ```
+
+Catalog Discover writes weak, null and insufficient-sample associations. Ineligible datasets stay in `excluded` with a reason.
 
 ## Outstanding
 
-MR 5: demonstrate Compare and Discover across the existing catalog. CadenceDesk Explore stays later.
+MR 6: HTTP API and execution jobs over `research_result/v1`. CadenceDesk Explore stays later.

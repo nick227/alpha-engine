@@ -46,6 +46,7 @@ otherwise.
   Event-study execution, frozen specs, and outstanding `within`/adapter gaps: `docs/research/EVENT_STUDY.md`.
   Compare/Discover correlation engine: `docs/research/CORRELATION.md`.
   Private dataset import: `docs/research/DATASET_IMPORT.md`.
+  Result contract: `docs/research/RESULT_CONTRACT.md`. MR 6 API/jobs: `docs/research/MR6_API_JOBS.md`.
   Dataset acquisition candidates: `docs/research/DATASET_INVENTORY.md`.
 
 ## Securities

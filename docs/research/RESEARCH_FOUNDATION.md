@@ -79,7 +79,8 @@ python -m pytest -q tests/test_research_warehouse.py tests/test_research_conditi
 4. Track B dataset inventory (`DATASET_INVENTORY.md`) runs in parallel
 5. MR 3 correlation engine (`CORRELATION.md`)
 6. MR 4 dataset import (`DATASET_IMPORT.md`); CadenceDesk Explore stays later
-7. MR 5 catalog breadth for Compare and Discover
+7. MR 5 catalog Discover and `research_result/v1` (`RESULT_CONTRACT.md`)
+8. MR 6 API and execution jobs (`MR6_API_JOBS.md`)
 
 Holdout stays locked. Agents do not open it.
 
