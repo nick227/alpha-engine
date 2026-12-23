@@ -293,7 +293,8 @@ def build_dataset(top: int = 1000, *, warehouse: Path = WAREHOUSE, observations:
                 date_cols[f"mac_{sid}"] = v
                 date_cols[f"mac_{sid}_chg21"] = v - v.shift(21)
         oconn.close()
-        inputs.append({"role": "observations", "path": str(observations), "sha256": _sha256(observations)})
+        from app.research.warehouse import logical_sha256
+        inputs.append({"role": "observations", "path": str(observations), "sha256": logical_sha256(observations)})
     dates = pd.DataFrame(date_cols, index=pd.Index(sessions, name="d")).reset_index()
     df = df.merge(dates, on="d", how="left")
 
