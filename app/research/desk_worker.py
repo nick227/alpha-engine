@@ -25,12 +25,12 @@ def publish_catalog(*, warehouse: Path | None = None) -> None:
 def run_once(*, warehouse: Path | None = None) -> str:
     request("POST", "/api/internal/research/heartbeat", {})
     status, task = request("POST", "/api/internal/research/tasks/claim", {})
-    if status == 200 and task:
+    if status == 200 and task and task.get("task_id"):
         result = apply_task(task)
         request("POST", f"/api/internal/research/tasks/{task['task_id']}/complete", result)
         return task["task_id"]
     status, job = request("POST", "/api/internal/research/jobs/claim", {})
-    if status != 200 or not job:
+    if status != 200 or not job or not job.get("job_id"):
         return "idle"
     return _run_job(job, warehouse=warehouse or DB)
 
