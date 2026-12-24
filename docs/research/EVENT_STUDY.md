@@ -44,7 +44,7 @@ Studies read the warehouse. They do not fetch.
 
 Implemented fetch: `AlfredAdapter`. `CatalogAdapter` only declares series already loaded.
 
-Loaded as observation datasets: NOAA GHCN subset, GDELT daily counts, EIA weekly series, BTS T-100 monthly totals, NOAA Storm Events monthly counts by class, US Drought Monitor weekly drought categories, USGS daily earthquake counts. Not implemented: Census trade, USDA. `events` is still empty in the live warehouse. Track B remains a parallel acquisition track (`DATASET_INVENTORY.md`).
+Loaded as observation datasets: NOAA GHCN subset, GDELT daily counts, EIA weekly series, BTS T-100 monthly totals, NOAA Storm Events monthly counts by class, US Drought Monitor weekly drought categories, USGS daily earthquake counts, BTS quarterly average airfares. Not implemented: Census trade, USDA. `events` is still empty in the live warehouse. Track B remains a parallel acquisition track (`DATASET_INVENTORY.md`).
 
 ### Later product capabilities (not MR 2)
 
