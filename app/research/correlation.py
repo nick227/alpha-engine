@@ -44,7 +44,7 @@ def compare(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
     rows = _family(panel, spec)
     _tick(on_progress, should_cancel, "validate", 3, 5)
     _adjust(rows, method="holm")
-    findings = [_finding(spec, row) for row in rows]
+    findings = [_finding(spec, row, pit=panel.get("pit_status") or "pit_validated") for row in rows]
     payload = _payload(spec, warehouse, panel, findings, owner_id, kind="compare", recs=[left, right],
                        versions=versions)
     if persist:
@@ -114,10 +114,11 @@ def _adjust(rows: list[dict[str, Any]], *, method: str) -> None:
         row["adjust"] = method
 
 
-def _finding(spec: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+def _finding(spec: dict[str, Any], row: dict[str, Any], *, pit: str = "pit_validated") -> dict[str, Any]:
     expected = spec.get("expected_sign", "either")
     v = ST.verdict(row, spec["validation"], expected)
-    return {**row, "verdict": v, "market_pattern": v == "supported" and spec["mode"] == "confirmatory",
+    pattern = v == "supported" and spec["mode"] == "confirmatory" and pit == "pit_validated"
+    return {**row, "verdict": v, "market_pattern": pattern,
             "expected_sign": expected, "mode": spec["mode"]}
 
 
@@ -143,14 +144,12 @@ def _payload(spec, warehouse, panel, findings, owner_id, *, kind: str,
         "publication": panel.get("publication"),
         "methodology": panel.get("methodology") or METHODOLOGY,
         "pit_status": panel.get("pit_status") or "pit_validated",
+        "availability": panel.get("availability") or {},
         "sample": (panel.get("coverage") or {}).get("sample"),
         "findings": findings if kind == "compare" else [],
         "verdict_counts": _counts(findings) if kind == "compare" else {},
     }
-    if payload.get("pit_status") == "descriptive_only":
-        payload["research_claim"] = "descriptive_only"
-    else:
-        payload["research_claim"] = "pit_validated"
+    payload["research_claim"] = payload["pit_status"]
     payload["finding_sha256"] = IO.finding_sha256(payload)
     return payload
 

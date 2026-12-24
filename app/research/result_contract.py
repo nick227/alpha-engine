@@ -69,6 +69,7 @@ def _base(finding: dict[str, Any], *, kind: str, relationships: list[dict[str, A
         "relationships": relationships,
         "finding_sha256": finding.get("finding_sha256"),
         "research_claim": finding.get("research_claim"),
+        "limitations": (finding.get("availability") or {}).get("limitations") or [],
     }
 
 
@@ -97,6 +98,8 @@ def _claim(finding: dict[str, Any]) -> str:
     if finding.get("research_claim") == "descriptive_only" or finding.get("pit_status") == "descriptive_only":
         return "descriptive"
     if finding.get("mode") == "confirmatory":
+        if finding.get("research_claim") == "pit_estimated":
+            return "validated_estimated_timing"
         return "independently_validated"
     return "exploratory"
 

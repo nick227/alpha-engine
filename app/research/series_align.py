@@ -86,7 +86,19 @@ def align_pair(conn, left_id: str, right_id: str, spec: dict[str, Any], *,
         "level_right": r_agg.reindex(l_agg.index.union(r_agg.index).sort_values()),
         "publication": {"left": _delays(l_native, period), "right": _delays(r_native, period)},
         "pit_status": _pit_status(left_rec, right_rec),
+        "availability": _availability(left_rec, right_rec),
     }
+
+
+def _availability(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    from app.research.availability import basis, limitations
+    from app.research.dataset_names import display_name
+
+    out: dict[str, Any] = {"limitations": []}
+    for side, rec in (("left", left), ("right", right)):
+        out[side] = basis(rec)
+        out["limitations"] += limitations(rec, display_name(rec["dataset_id"], entity=rec.get("entity") or ""))
+    return out
 
 
 def _pin(rec: dict[str, Any], versions: dict[str, int] | None) -> dict[str, Any]:
@@ -105,10 +117,9 @@ def _guard_pit(spec: dict[str, Any], left: dict[str, Any], right: dict[str, Any]
 
 
 def _pit_status(left: dict[str, Any], right: dict[str, Any]) -> str:
-    flags = {(r.get("knowable") or "") for r in (left, right)}
-    if flags & {"unknown_availability", "descriptive_only"}:
-        return "descriptive_only"
-    return "pit_validated"
+    from app.research.availability import pit_status
+
+    return pit_status(left, right)
 
 
 def _pair_counts(left: pd.DataFrame, right: pd.DataFrame, complete: pd.DataFrame) -> dict[str, int]:

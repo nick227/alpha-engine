@@ -24,6 +24,8 @@ Recipe is retired.
 - `available_at`: when that vintage became knowable
 - `ingested_at`: when Alpha Engine wrote the row; never a research join key
 
+Each Dataset also states whether `available_at` is verified (recorded by the source) or estimated (release schedule), and whether past values are vintaged, as published, or latest revised. See `app/research/availability.py`.
+
 A delayed release is an Occurrence on the availability session. Do not describe it as a contemporaneous shock on `applies_at`.
 
 ## Storage

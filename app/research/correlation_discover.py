@@ -26,6 +26,7 @@ def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
     left_conn, left_rec = resolve_dataset(spec["left"]["dataset_id"], owner_id=owner_id, warehouse=warehouse)
     recs = [left_rec]
     associations: list[dict[str, Any]] = []
+    statuses: list[str] = []
     excluded = list(spec.get("excluded") or [])
     charts: dict[str, Any] = {}
     opened = [left_conn]
@@ -55,7 +56,9 @@ def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
             except (PanelError, AccessError) as exc:
                 excluded.append({"dataset_id": item["dataset_id"], "reason": str(exc)})
                 continue
+            statuses.append(panel.get("pit_status") or "pit_validated")
             for row in C._family(panel, spec):
+                row["pit_status"] = statuses[-1]
                 row["right_dataset_id"] = item["dataset_id"]
                 row["right_entity"] = item.get("entity", "")
                 associations.append(row)
@@ -73,7 +76,7 @@ def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
     payload = C._payload(spec, warehouse, {"coverage": {}, "left_meta": {
         "dataset_id": left_rec["dataset_id"], "entity": spec["left"].get("entity", ""),
         "frequency": left_rec.get("frequency"), "transform": spec["left"]["transform"],
-    }, "right_meta": {}, "publication": {}, "frequency": None},
+    }, "right_meta": {}, "publication": {}, "frequency": None, "pit_status": _weakest(statuses)},
                          associations, owner_id, kind="discover", recs=recs)
     payload["associations"] = [C._assoc(spec, row) for row in associations]
     payload["eligible"] = [item["dataset_id"] for item in spec["collection"]]
@@ -88,3 +91,10 @@ def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
         IO.write_json(dest / "discovery.json", payload)
         write_discover_result(dest, payload, charts)
     return payload
+
+
+def _weakest(statuses: list[str]) -> str:
+    for status in ("descriptive_only", "pit_estimated"):
+        if status in statuses:
+            return status
+    return "pit_validated"

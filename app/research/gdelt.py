@@ -55,6 +55,7 @@ def spec_for(region: str) -> DatasetSpec:
             "file": "daily.csv" if region == GLOBAL else "daily_country.csv",
             "country_fips": None if region == GLOBAL else region,
             "available_at": f"{DAILY_UPDATES_FROM} for event dates before it (backfile); applies_at+1d after",
+            "availability_basis": "estimated", "value_basis": "latest_revised",
             "note": "Counts of all coded events; total volume grows with news coverage over time.",
         },
         quality_policy={"missing": "null", "dropped": "event dates before 1979-01-01 (artifacts)",

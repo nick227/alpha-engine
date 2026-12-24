@@ -8,7 +8,10 @@ Compare, Discover and event analysis write `result.json` beside the Finding. The
 |---|---|
 | `descriptive` | Availability is unknown. Suitable for exploration only. |
 | `exploratory` | Discover or exploratory Compare. Multiple testing uses Benjamini-Hochberg for Discover. |
-| `independently_validated` | Confirmatory Compare or event Study on untouched data. |
+| `independently_validated` | Confirmatory Compare or event Study on untouched data, with verified release dates and no revised-only values. |
+| `validated_estimated_timing` | Confirmatory Compare on untouched data where at least one input has estimated release dates or latest-revised values. Never a Market Pattern. |
+
+`research_claim` is `pit_validated`, `pit_estimated` or `descriptive_only` (`app/research/availability.py`). Compare results list plain-sentence `limitations` for each input whose timing is estimated or whose past values are revised.
 
 ## Fields
 

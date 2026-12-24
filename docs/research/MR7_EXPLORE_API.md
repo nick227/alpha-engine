@@ -101,7 +101,7 @@ POST /api/research/datasets/preview
 
 ## `research_result/v1`
 
-See `docs/research/RESULT_CONTRACT.md`. Claim levels: `descriptive`, `exploratory`, `independently_validated`. Relationship `validation_status`: `supported`, `not_supported`, `insufficient_sample`, `exploratory`.
+See `docs/research/RESULT_CONTRACT.md`. Claim levels: `descriptive`, `exploratory`, `independently_validated`, `validated_estimated_timing`. Dataset metadata includes `availability_basis` and `value_basis`. Relationship `validation_status`: `supported`, `not_supported`, `insufficient_sample`, `exploratory`.
 
 Queue mode stores downsampled charts, at most 80 points, and rejects payloads over 1.5 MB.
 
