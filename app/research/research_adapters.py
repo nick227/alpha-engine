@@ -77,6 +77,8 @@ def _catalog_specs() -> list[DatasetSpec]:
     out.extend(gdelt_specs())
     from app.research.eia import catalog_specs as eia_specs
     out.extend(eia_specs())
+    from app.research.bts_t100 import catalog_specs as bts_specs
+    out.extend(bts_specs())
     return out
 
 
@@ -106,6 +108,8 @@ def adapters() -> dict[str, Any]:
     out["eia"] = EiaBundle()
     for spec in eia_specs():
         out[spec.dataset_id] = EiaAdapter(spec.provenance["eia_series_id"])
+    from app.research.bts_t100 import BtsT100Bundle
+    out["bts_t100"] = BtsT100Bundle()
     return out
 
 

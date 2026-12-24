@@ -86,8 +86,15 @@ def _eia_names() -> dict[str, str]:
     return {s.dataset_id: s.name for s in SERIES}
 
 
+def _bts_names() -> dict[str, str]:
+    from app.research.bts_t100 import MEASURES, dataset_id
+
+    return {dataset_id(m): name for m, (_, name, _) in MEASURES.items()}
+
+
 NAMES.update(_gdelt_names())
 NAMES.update(_eia_names())
+NAMES.update(_bts_names())
 
 
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
