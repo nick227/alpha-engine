@@ -32,6 +32,20 @@ ALFRED_META: dict[str, dict[str, str]] = {
     "FEDFUNDS": {"frequency": "monthly", "unit": "percent", "aggregation": "published", "default_transform": "rate_bp"},
     "M2SL": {"frequency": "monthly", "unit": "usd", "aggregation": "published", "default_transform": "pct_change"},
     "UNRATE": {"frequency": "monthly", "unit": "percent", "aggregation": "published", "default_transform": "rate_pp"},
+    "PAYEMS": {"frequency": "monthly", "unit": "thousands", "aggregation": "published", "default_transform": "diff"},
+    "CIVPART": {"frequency": "monthly", "unit": "percent", "aggregation": "published", "default_transform": "rate_pp"},
+    "CPIAUCSL": {"frequency": "monthly", "unit": "index", "aggregation": "published", "default_transform": "pct_change"},
+    "CPILFESL": {"frequency": "monthly", "unit": "index", "aggregation": "published", "default_transform": "pct_change"},
+    "PCEC96": {"frequency": "monthly", "unit": "usd", "aggregation": "published", "default_transform": "pct_change"},
+    "RSAFS": {"frequency": "monthly", "unit": "usd", "aggregation": "published", "default_transform": "pct_change"},
+    "UMCSENT": {"frequency": "monthly", "unit": "index", "aggregation": "published", "default_transform": "diff"},
+    "HOUST": {"frequency": "monthly", "unit": "thousands", "aggregation": "published", "default_transform": "pct_change"},
+    "CSUSHPISA": {"frequency": "monthly", "unit": "index", "aggregation": "published", "default_transform": "pct_change"},
+    "INDPRO": {"frequency": "monthly", "unit": "index", "aggregation": "published", "default_transform": "pct_change"},
+    "TCU": {"frequency": "monthly", "unit": "percent", "aggregation": "published", "default_transform": "rate_pp"},
+    "GASREGW": {"frequency": "weekly", "unit": "usd_per_gallon", "aggregation": "published", "default_transform": "pct_change"},
+    "BOPGSTB": {"frequency": "monthly", "unit": "usd", "aggregation": "published", "default_transform": "diff"},
+    "WPU01": {"frequency": "monthly", "unit": "index", "aggregation": "published", "default_transform": "pct_change"},
 }
 
 ENTITY_META = {

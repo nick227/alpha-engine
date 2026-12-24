@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.research import warehouse as WH
+from app.research.dataset_meta import display_fields
 from app.research.dataset_names import display_name
 from app.research.owner_store import parse_provenance
 from app.research.series_panel import ETF_BARS, native_panel
@@ -36,6 +37,7 @@ def classify(conn, rec: dict[str, Any], *, start: str, end: str, lock_from: str 
                                                        title=parse_provenance(rec).get("title") or ""),
         "frequency": rec.get("frequency"), "transform": rec.get("default_transform") or "pct_change",
         "entity": entity, "knowable": rec.get("knowable"),
+        **display_fields(rec),
     }
     reason = _exclude_reason(conn, rec, start=start, end=end, lock_from=lock_from,
                              entity=entity, min_n=min_n)

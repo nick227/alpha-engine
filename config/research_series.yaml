@@ -36,6 +36,20 @@ series:
       - {id: FEDFUNDS, frequency: monthly, mechanism: "effective policy rate (monthly average, released about a month later)"}
       - {id: M2SL, frequency: monthly, mechanism: "money supply growth: liquidity (released with a ~5-week lag)"}
       - {id: UNRATE, frequency: monthly, mechanism: "unemployment rate: cycle position (first Friday of the next month)"}
+      - {id: PAYEMS, frequency: monthly, mechanism: "nonfarm payrolls: labour demand"}
+      - {id: CIVPART, frequency: monthly, mechanism: "labour-force participation"}
+      - {id: CPIAUCSL, frequency: monthly, mechanism: "consumer prices: inflation level"}
+      - {id: CPILFESL, frequency: monthly, mechanism: "core consumer prices excluding food and energy"}
+      - {id: PCEC96, frequency: monthly, mechanism: "real personal consumption: household demand"}
+      - {id: RSAFS, frequency: monthly, mechanism: "advance retail sales: consumer spending"}
+      - {id: UMCSENT, frequency: monthly, mechanism: "University of Michigan consumer sentiment"}
+      - {id: HOUST, frequency: monthly, mechanism: "housing starts: residential construction"}
+      - {id: CSUSHPISA, frequency: monthly, mechanism: "Case-Shiller national home prices"}
+      - {id: INDPRO, frequency: monthly, mechanism: "industrial production: goods output"}
+      - {id: TCU, frequency: monthly, mechanism: "capacity utilization: slack in goods production"}
+      - {id: GASREGW, frequency: weekly, mechanism: "US regular gasoline retail price"}
+      - {id: BOPGSTB, frequency: monthly, mechanism: "goods and services trade balance"}
+      - {id: WPU01, frequency: monthly, mechanism: "PPI farm products: agricultural producer prices"}
 
   # ── Cross-asset context: survivorship-free daily bars already in pit.db (pit_bars, split-adjusted) ──
   cross_asset:

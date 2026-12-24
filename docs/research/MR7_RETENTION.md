@@ -28,7 +28,7 @@ Hobby POC limits. Railway stores compact application state. The local research h
 | Job status and progress | Railway MySQL | Kept with the job row |
 | Compact results | Railway MySQL | Until the owner deletes the result |
 | Saved configurations | Railway MySQL | Until the owner deletes the saved record |
-| Private dataset metadata and 20-row preview | Railway MySQL | Until the owner deletes the dataset |
+| Private dataset metadata, 20-row preview and 80-point history series | Railway MySQL | Until the owner deletes the dataset |
 | Upload bodies | Railway `ResearchTask.body` | Cleared when the worker finishes; finished task rows deleted after the client reads them or after 60 s |
 | Raw observations | Local warehouse | Until dataset deletion |
 | Original upload markers and version snapshots | Local `private/<owner>/` | Removed with dataset deletion |
@@ -44,4 +44,4 @@ Railway does not retain raw spreadsheet contents after import. Local upload mark
 3. If the API restarts, queued jobs remain queued. Running jobs with a stale heartbeat return to queued unless cancellation was requested.
 4. If the local worker is offline, Explore can still read examples, catalog metadata and completed results. New jobs stay queued.
 5. Local warehouse recovery is a local copy of `~/alpha-research/warehouse/`. Railway cannot reconstruct raw observations.
-6. Production queue activation stays off until a separate review. Staging rehearsal uses `RESEARCH_MODE=queue` only on the staging API.
+6. Railway project `tradeloom` has one environment, named `staging`. That environment is the live CadenceDesk deployment. Queue mode runs there with the local outbound worker. There is no separate production Railway environment.

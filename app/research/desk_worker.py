@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from app.research.catalog_snapshot import build_catalog_snapshot, build_example_bundle
-from app.research.desk_client import request
+from app.research.desk_client import TRANSIENT, request
 from app.research.desk_execute import execute_remote
 from app.research.desk_imports import apply_task
 from app.research.job_cancel import JobCancelled
@@ -36,10 +36,16 @@ def run_once(*, warehouse: Path | None = None) -> str:
 
 
 def loop(*, warehouse: Path | None = None, idle_seconds: float = 1.0) -> None:
-    publish_catalog(warehouse=warehouse)
+    published = False
     while True:
-        worked = run_once(warehouse=warehouse)
-        if worked == "idle":
+        try:
+            if not published:
+                publish_catalog(warehouse=warehouse)
+                published = True
+            worked = run_once(warehouse=warehouse)
+            if worked == "idle":
+                time.sleep(idle_seconds)
+        except TRANSIENT:
             time.sleep(idle_seconds)
 
 

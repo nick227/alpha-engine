@@ -71,6 +71,8 @@ def _catalog_specs() -> list[DatasetSpec]:
         provenance={"source": "SEC EDGAR XBRL", "available_at": "filed"},
     ), ENTITY_META["sec_edgar_xbrl"]))
     out.extend(_etf_specs())
+    from app.research.noaa_ghcn import catalog_specs as noaa_specs
+    out.extend(noaa_specs())
     return out
 
 
@@ -85,9 +87,13 @@ def _etf_specs() -> list[DatasetSpec]:
 
 
 def adapters() -> dict[str, Any]:
-    out: dict[str, Any] = {"alfred": AlfredAdapter()}
+    from app.research.noaa_ghcn import NoaaGhcnAdapter, NoaaGhcnBundle, catalog_specs as noaa_specs
+    out: dict[str, Any] = {"alfred": AlfredAdapter(), "noaa": NoaaGhcnBundle()}
     for spec in _catalog_specs():
         out[spec.dataset_id] = CatalogAdapter(spec)
+    for spec in noaa_specs():
+        station, element = spec.provenance["station"], spec.provenance["element"]
+        out[spec.dataset_id] = NoaaGhcnAdapter(station, element)
     return out
 
 

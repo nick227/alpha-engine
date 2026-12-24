@@ -153,6 +153,8 @@ def test_lifecycle_replace_keeps_prior_version_and_delete_is_owner_scoped(roots:
         L.inspect_dataset("bob", "user:missing")
     L.delete_dataset("alice", "user:series")
     assert L.list_datasets("alice") == []
+    assert list((roots / "private" / "alice" / "uploads").glob("*.json")) == []
+    assert list((roots / "private" / "bob" / "uploads").glob("*.json"))
     assert L.inspect_dataset("bob", "user:series")["n"] == 2
     conn = WH.connect(db)
     assert WH.get_dataset(conn, "synth:rainfall") is not None
