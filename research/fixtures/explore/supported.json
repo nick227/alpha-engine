@@ -1,0 +1,86 @@
+{
+  "claim_level": "independently_validated",
+  "comparison_period": {
+    "end": "2023-11-30",
+    "start": "2011-04-07"
+  },
+  "contract": "research_result/v1",
+  "finding_sha256": "65e9bbff0108c2a2290c6a1eee34fcc6a29f72220356fe9cb1cfbf22323c818a",
+  "holdout_lock_from": "2023-12-01",
+  "id": "wti_xle_v2",
+  "kind": "comparison",
+  "methodology": "correlation/v2",
+  "methodology_ref": "docs/research/CORRELATION.md",
+  "relationships": [
+    {
+      "chart": {
+        "dates": [
+          "2011-04-14",
+          "2011-06-16",
+          "2011-08-18",
+          "2011-10-20",
+          "2011-12-22",
+          "2012-02-23",
+          "2012-04-26",
+          "2012-06-28"
+        ],
+        "left": [
+          -0.01919866444073448,
+          -0.019963702359346636,
+          0.09241048915784189,
+          0.03563892145369296,
+          -0.005420885752275728,
+          0.05127950803412018,
+          -0.010841408423678534,
+          -0.05536373377783055
+        ],
+        "right": [
+          -0.03625375681604637,
+          -0.035437052816859826,
+          -0.0314429560884838,
+          0.010660833089344068,
+          0.05740867673394989,
+          0.01796496867418651,
+          0.024739480967765015,
+          0.02237407066676811
+        ],
+        "sampled_every": 9
+      },
+      "direction": "move together",
+      "lag": 0,
+      "left_dataset_id": "alfred:DCOILWTICO",
+      "left_name": "WTI crude oil price",
+      "method": "spearman",
+      "observation_count": 654,
+      "relationship_strength": 0.21561950655858797,
+      "right_dataset_id": "etf:XLE",
+      "right_name": "Energy sector ETF",
+      "sample": {
+        "n_carried_forward_left": 2529,
+        "n_carried_forward_right": 0,
+        "n_missing_left": 0,
+        "n_missing_right": 0,
+        "n_paired": 654,
+        "n_updated_left": 655,
+        "n_updated_right": 3184
+      },
+      "stability": {
+        "median": 0.2133736559139786,
+        "n_windows": 592,
+        "sign_share": 1.0
+      },
+      "strength": "weak",
+      "uncertainty": {
+        "adjust": "holm",
+        "ci95": [
+          0.14359873445991567,
+          0.28298260617514004
+        ],
+        "p": 3.8746264158772835e-09,
+        "p_adj": 2.32477584952637e-08
+      },
+      "validation_status": "supported"
+    }
+  ],
+  "research_claim": "pit_validated"
+}

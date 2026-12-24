@@ -22,7 +22,7 @@ def require_service(request: Request) -> None:
             return
         raise HTTPException(503, f"Set {ENV_KEY} (or {ENV_INSECURE}=1 for local dev only)")
     incoming = request.headers.get("x-internal-key") or ""
-    if not hmac.compare_digest(incoming, key):
+    if len(incoming) != len(key) or not hmac.compare_digest(incoming, key):
         raise HTTPException(401, "unauthorized")
 
 

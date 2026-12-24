@@ -50,4 +50,5 @@ Committed under `research/examples/`: `wti_xle_v2`, `wti_brent_v1`, `spy_unrate_
 
 ## Deployment
 
-Keep interactive Compare and Discover on the research worker. Keep historical backfills and warehouse rebuilds off the interactive read API. A later production placement would use a separate Railway research service and volume, with private user data under `private/<owner>/`.
+Keep interactive Compare and Discover on the local research worker. Keep historical backfills and warehouse rebuilds off the interactive read API. Railway POC placement is in `docs/research/MR7_HOBBY_POC.md`: CadenceDesk stores compact metadata; a local worker polls outbound. Do not attach the 3.4 GB warehouse to Railway.
+

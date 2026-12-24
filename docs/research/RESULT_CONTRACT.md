@@ -20,6 +20,8 @@ Observation counts are paired updated observations. They are not statistically i
 
 Weak, null and insufficient-sample results are retained.
 
+Explore fixtures for each claim and validation state live in `research/fixtures/explore/`. CadenceDesk queue mode stores a compact projection with at most 80 chart points.
+
 ## Methodology
 
 - Correlation: `docs/research/CORRELATION.md` (`correlation/v2`)

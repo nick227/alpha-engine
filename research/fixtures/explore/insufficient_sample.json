@@ -1,0 +1,82 @@
+{
+  "claim_level": "exploratory",
+  "comparison_period": {
+    "end": "2023-11-30",
+    "start": "2015-07-01"
+  },
+  "contract": "research_result/v1",
+  "finding_sha256": "ac6dfa37a2219f8a7dbdecdad2ed9491ea154b71a39ae62ffcc7241b7e0e5bdd",
+  "holdout_lock_from": "2023-12-01",
+  "id": "fixture_insufficient_v1",
+  "kind": "comparison",
+  "methodology": "correlation/v2",
+  "methodology_ref": "docs/research/CORRELATION.md",
+  "relationships": [
+    {
+      "chart": {
+        "dates": [
+          "2015-07-06",
+          "2015-09-08",
+          "2015-11-09",
+          "2016-01-11",
+          "2016-03-07",
+          "2016-05-09",
+          "2016-07-11",
+          "2016-09-06"
+        ],
+        "left": [
+          -0.0037592638718348947,
+          -0.06240159108016452,
+          0.04842039396990394,
+          -0.07245794182437848,
+          0.08181402831786944,
+          -0.00174542828283486,
+          0.014950400490862048,
+          0.004494264872968667
+        ],
+        "right": [
+          -0.20000000000000018,
+          -0.20000000000000018,
+          -0.09999999999999964,
+          0.0,
+          0.0,
+          0.0,
+          0.20000000000000018,
+          0.0
+        ],
+        "sampled_every": 2
+      },
+      "direction": "move together",
+      "lag": 0,
+      "left_dataset_id": "etf:SPY",
+      "left_name": "S&P 500 ETF",
+      "method": "pearson",
+      "observation_count": 12,
+      "relationship_strength": null,
+      "right_dataset_id": "alfred:UNRATE",
+      "right_name": "Unemployment rate",
+      "sample": {
+        "n_carried_forward_left": 0,
+        "n_carried_forward_right": 2051,
+        "n_missing_left": 33,
+        "n_missing_right": 0,
+        "n_paired": 101,
+        "n_updated_left": 2120,
+        "n_updated_right": 102
+      },
+      "stability": {
+        "median": -0.057842464519255635,
+        "n_windows": 78,
+        "sign_share": 0.3974358974358974
+      },
+      "strength": "unknown",
+      "uncertainty": {
+        "ci95": null,
+        "p": null,
+        "p_adj": null
+      },
+      "validation_status": "insufficient_sample"
+    }
+  ],
+  "research_claim": "pit_validated"
+}
