@@ -83,6 +83,8 @@ def _catalog_specs() -> list[DatasetSpec]:
     out.extend(storm_specs())
     from app.research.drought_monitor import catalog_specs as drought_specs
     out.extend(drought_specs())
+    from app.research.usgs_quakes import catalog_specs as quake_specs
+    out.extend(quake_specs())
     return out
 
 
@@ -118,6 +120,8 @@ def adapters() -> dict[str, Any]:
     out["noaa_storms"] = NoaaStormsBundle()
     from app.research.drought_monitor import DroughtMonitorBundle
     out["drought_monitor"] = DroughtMonitorBundle()
+    from app.research.usgs_quakes import UsgsQuakesBundle
+    out["usgs_quakes"] = UsgsQuakesBundle()
     return out
 
 

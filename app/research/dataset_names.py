@@ -115,6 +115,15 @@ def _drought_names() -> dict[str, str]:
 NAMES.update(_drought_names())
 
 
+def _quake_names() -> dict[str, str]:
+    from app.research.usgs_quakes import REGIONS
+
+    return {r.dataset_id: r.name for r in REGIONS}
+
+
+NAMES.update(_quake_names())
+
+
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
     if title:
         return title
