@@ -33,6 +33,10 @@ Event studies are unchanged.
 - Research periods and holdout locks come from the spec. December 2023 is a market-research lock, not an engine constant.
 - The original WTI–XLE Finding is `wti_xle_v1` and is superseded by `wti_xle_v2`.
 
+## Rolling stability
+
+`sign_share` is the share of rolling windows whose correlation has the same sign as the full-sample correlation. A window whose correlation is exactly zero has no sign and does not count as agreeing. Before 2026-12-24 the per-window Spearman loop returned rounding noise (about 1e-17) for such windows, which gave them an arbitrary sign; the vectorized estimator returns exactly zero. No other statistic changed.
+
 ## Lags and missing periods
 
 `lag > 0` means left leads right: `corr(left[t-lag], right[t])`.
