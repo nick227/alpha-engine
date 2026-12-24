@@ -42,6 +42,7 @@ Already in `observations.db`: ALFRED vintages for selected FRED series, SEC XBRL
 | Source | Datasets | Coverage | Availability rule | Module |
 |---|---|---|---|---|
 | GDELT 1.0 daily event counts (`normfiles/daily.csv`, `daily_country.csv`) | `gdelt:events:global` plus 25 countries (FIPS codes in `COUNTRIES`) | 1979-01-01 onward; six rows dated 1920-01-01..06 are artifacts and are dropped | Event dates before 2013-04-01 (the backfile) become available on 2013-04-01; later event dates the next day. Counts are not versioned. | `app/research/gdelt.py` |
+| EIA bulk archives (`PET.zip`, `NG.zip`) | 26 weekly series (`eia.SERIES`): petroleum stocks and flows, refinery utilization, product demand, retail diesel, natural gas storage (lower 48 and 5 regions) | 1982 onward for most petroleum stocks; 1990–1994 for flows and diesel; 2010 for gas storage | Petroleum report week end + 5 days; gas storage week end + 6 days; retail diesel date + 1 day. Latest revised values only: historical revisions are not captured. Retail gasoline, WTI and Henry Hub stay on ALFRED. | `app/research/eia.py` |
 
 Raw downloads with checksums live in `~/alpha-research/raw/`. Register catalog specs with `python -m app.research.dataset_adapter seed`.
 
@@ -49,7 +50,7 @@ Raw downloads with checksums live in `~/alpha-research/raw/`. Register catalog s
 
 Adapters for these sources are still outstanding. MR 2 Studies read the existing warehouse only.
 
-1. EIA daily energy series, with an explicit availability rule
+1. EIA weekly series loaded (above); daily spot prices stay on ALFRED
 2. GDELT daily counts loaded (above); event-level rows (DATEADDED as `available_at`) remain outstanding
 3. ALFRED expansion: retail sales, PCE, additional BLS/BEA mirrors
 4. NOAA GHCN subset for agricultural regions
