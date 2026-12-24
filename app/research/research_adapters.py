@@ -87,6 +87,8 @@ def _catalog_specs() -> list[DatasetSpec]:
     out.extend(quake_specs())
     from app.research.bts_fares import catalog_specs as fare_specs
     out.extend(fare_specs())
+    from app.research.usaspending import catalog_specs as spending_specs
+    out.extend(spending_specs())
     return out
 
 
@@ -126,6 +128,8 @@ def adapters() -> dict[str, Any]:
     out["usgs_quakes"] = UsgsQuakesBundle()
     from app.research.bts_fares import BtsFaresBundle
     out["bts_fares"] = BtsFaresBundle()
+    from app.research.usaspending import UsaSpendingBundle
+    out["usaspending"] = UsaSpendingBundle()
     return out
 
 
