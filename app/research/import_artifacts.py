@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from app.research.owner_store import owner_root
+from app.research.owner_store import connect_owner, owner_root, parse_provenance
 
 
 def snapshot_version(owner_id: str, dataset_id: str, version: int, rows: list[dict[str, Any]]) -> None:
@@ -43,4 +43,25 @@ def purge_dataset_artifacts(owner_id: str, dataset_id: str) -> list[str]:
                 p.unlink()
             folder.rmdir()
             removed.append(str(folder))
+    removed.extend(_purge_unused_uploads(owner_id))
     return removed
+
+
+def _purge_unused_uploads(owner_id: str) -> list[str]:
+    used = _used_upload_hashes(owner_id)
+    folder = owner_root(owner_id) / "uploads"
+    removed = []
+    for path in folder.glob("*.json"):
+        if path.stem not in used:
+            path.unlink()
+            removed.append(str(path))
+    return removed
+
+
+def _used_upload_hashes(owner_id: str) -> set[str]:
+    conn = connect_owner(owner_id)
+    try:
+        rows = conn.execute("SELECT provenance FROM datasets WHERE owner_id = ?", (owner_id,)).fetchall()
+        return {parse_provenance({"provenance": row[0]}).get("source_sha256") for row in rows} - {None}
+    finally:
+        conn.close()
