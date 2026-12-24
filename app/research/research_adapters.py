@@ -81,6 +81,8 @@ def _catalog_specs() -> list[DatasetSpec]:
     out.extend(bts_specs())
     from app.research.noaa_storms import catalog_specs as storm_specs
     out.extend(storm_specs())
+    from app.research.drought_monitor import catalog_specs as drought_specs
+    out.extend(drought_specs())
     return out
 
 
@@ -114,6 +116,8 @@ def adapters() -> dict[str, Any]:
     out["bts_t100"] = BtsT100Bundle()
     from app.research.noaa_storms import NoaaStormsBundle
     out["noaa_storms"] = NoaaStormsBundle()
+    from app.research.drought_monitor import DroughtMonitorBundle
+    out["drought_monitor"] = DroughtMonitorBundle()
     return out
 
 
