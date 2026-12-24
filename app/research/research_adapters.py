@@ -75,6 +75,8 @@ def _catalog_specs() -> list[DatasetSpec]:
     out.extend(noaa_specs())
     from app.research.gdelt import catalog_specs as gdelt_specs
     out.extend(gdelt_specs())
+    from app.research.eia import catalog_specs as eia_specs
+    out.extend(eia_specs())
     return out
 
 
@@ -100,6 +102,10 @@ def adapters() -> dict[str, Any]:
     out["gdelt"] = GdeltBundle()
     for spec in gdelt_specs():
         out[spec.dataset_id] = GdeltAdapter(spec.provenance["country_fips"] or GLOBAL)
+    from app.research.eia import EiaAdapter, EiaBundle, catalog_specs as eia_specs
+    out["eia"] = EiaBundle()
+    for spec in eia_specs():
+        out[spec.dataset_id] = EiaAdapter(spec.provenance["eia_series_id"])
     return out
 
 

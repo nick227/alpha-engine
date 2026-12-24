@@ -80,7 +80,14 @@ def _gdelt_names() -> dict[str, str]:
     return out
 
 
+def _eia_names() -> dict[str, str]:
+    from app.research.eia import SERIES
+
+    return {s.dataset_id: s.name for s in SERIES}
+
+
 NAMES.update(_gdelt_names())
+NAMES.update(_eia_names())
 
 
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
