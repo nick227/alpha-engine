@@ -73,6 +73,8 @@ def _catalog_specs() -> list[DatasetSpec]:
     out.extend(_etf_specs())
     from app.research.noaa_ghcn import catalog_specs as noaa_specs
     out.extend(noaa_specs())
+    from app.research.gdelt import catalog_specs as gdelt_specs
+    out.extend(gdelt_specs())
     return out
 
 
@@ -94,6 +96,10 @@ def adapters() -> dict[str, Any]:
     for spec in noaa_specs():
         station, element = spec.provenance["station"], spec.provenance["element"]
         out[spec.dataset_id] = NoaaGhcnAdapter(station, element)
+    from app.research.gdelt import GLOBAL, GdeltAdapter, GdeltBundle, catalog_specs as gdelt_specs
+    out["gdelt"] = GdeltBundle()
+    for spec in gdelt_specs():
+        out[spec.dataset_id] = GdeltAdapter(spec.provenance["country_fips"] or GLOBAL)
     return out
 
 

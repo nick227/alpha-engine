@@ -44,7 +44,7 @@ Studies read the warehouse. They do not fetch.
 
 Implemented fetch: `AlfredAdapter`. `CatalogAdapter` only declares series already loaded.
 
-Not implemented: EIA, GDELT, NOAA, BTS, Census trade, USDA. `events` is still empty in the live warehouse. Track B remains a parallel acquisition track (`DATASET_INVENTORY.md`).
+Loaded as observation datasets: NOAA GHCN subset, GDELT daily counts. Not implemented: EIA, BTS, Census trade, USDA. `events` is still empty in the live warehouse. Track B remains a parallel acquisition track (`DATASET_INVENTORY.md`).
 
 ### Later product capabilities (not MR 2)
 

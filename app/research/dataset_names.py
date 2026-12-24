@@ -72,6 +72,17 @@ NAMES = {
 }
 
 
+def _gdelt_names() -> dict[str, str]:
+    from app.research.gdelt import COUNTRIES, GLOBAL, dataset_id
+
+    out = {dataset_id(GLOBAL): "Global news events (GDELT)"}
+    out.update({dataset_id(code): f"{name} news events (GDELT)" for code, name in COUNTRIES.items()})
+    return out
+
+
+NAMES.update(_gdelt_names())
+
+
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
     if title:
         return title
