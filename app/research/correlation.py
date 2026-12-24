@@ -89,17 +89,18 @@ def _guard_confirmation(spec: dict[str, Any], exposure_path: Path | None) -> Non
 def _family(panel: dict[str, Any], spec: dict[str, Any]) -> list[dict[str, Any]]:
     rules = spec["validation"]
     rows = []
+    lag0 = ST.estimate(panel["left"], panel["right"], method="pearson", lag=0,
+                       min_n=int(rules["min_n"]), block=int(rules.get("block", 8)))
+    change_r = lag0["r"] if spec["left"]["transform"] != "level" else None
+    trend = ST.trend_diagnostic(panel["level_left"], panel["level_right"], change_r,
+                                min_n=int(rules["min_n"]))
     for method in spec["methods"]:
         for lag in spec["lags"]:
             est = ST.estimate(panel["left"], panel["right"], method=method, lag=int(lag),
                               min_n=int(rules["min_n"]), block=int(rules.get("block", 8)))
             est["rolling"] = ST.rolling_stability(panel["left"], panel["right"], method=method,
                                                   window=int(rules.get("rolling_window", 24)), lag=int(lag))
-            lag0 = ST.estimate(panel["left"], panel["right"], method="pearson", lag=0,
-                               min_n=int(rules["min_n"]), block=int(rules.get("block", 8)))
-            change_r = lag0["r"] if spec["left"]["transform"] != "level" else None
-            est["trend"] = ST.trend_diagnostic(panel["level_left"], panel["level_right"], change_r,
-                                               min_n=int(rules["min_n"]))
+            est["trend"] = dict(trend)
             est["coverage"] = panel["coverage"]
             est["publication"] = panel["publication"]
             rows.append(est)

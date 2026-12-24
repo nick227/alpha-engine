@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from scipy.stats import rankdata
 
 from app.research import evaluation as EV
 
@@ -53,15 +54,14 @@ def rolling_stability(left: pd.Series, right: pd.Series, *, method: str, window:
     paired = pair_lag(left, right, lag)
     if len(paired) < window:
         return {"n_windows": 0, "median": None, "sign_share": None}
-    vals = []
-    x, y = paired["left"], paired["right"]
-    for i in range(window, len(paired) + 1):
-        vals.append(_corr(x.iloc[i - window:i].to_numpy(float), y.iloc[i - window:i].to_numpy(float), method))
-    arr = np.asarray(vals, float)
+    x, y = paired["left"].to_numpy(float), paired["right"].to_numpy(float)
+    xw = np.lib.stride_tricks.sliding_window_view(x, window)
+    yw = np.lib.stride_tricks.sliding_window_view(y, window)
+    arr = _corr_rows(xw, yw, method)
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:
         return {"n_windows": 0, "median": None, "sign_share": None}
-    full = _corr(x.to_numpy(float), y.to_numpy(float), method)
+    full = _corr(x, y, method)
     sign_share = float(np.mean(np.sign(arr) == np.sign(full))) if np.isfinite(full) and full != 0 else None
     return {"n_windows": int(arr.size), "median": float(np.median(arr)), "sign_share": sign_share}
 
@@ -98,18 +98,32 @@ def verdict(row: dict[str, Any], rules: dict[str, Any], expected: str) -> str:
     return "supported"
 
 
+def _corr_rows(X: np.ndarray, Y: np.ndarray, method: str) -> np.ndarray:
+    """Row-wise `_corr` for 2-D arrays: Spearman ranks each row (average ties); zero variance gives NaN."""
+    if method == "spearman":
+        X, Y = rankdata(X, axis=1), rankdata(Y, axis=1)
+    Xc = X - X.mean(axis=1, keepdims=True)
+    Yc = Y - Y.mean(axis=1, keepdims=True)
+    sxx, syy = (Xc * Xc).sum(axis=1), (Yc * Yc).sum(axis=1)
+    out = np.full(X.shape[0], np.nan)
+    ok = (sxx > 0) & (syy > 0)
+    if method != "spearman":
+        ok &= (X.std(axis=1) > 0) & (Y.std(axis=1) > 0)
+    out[ok] = (Xc[ok] * Yc[ok]).sum(axis=1) / np.sqrt(sxx[ok] * syy[ok])
+    return out
+
+
 def _block_corr(x: np.ndarray, y: np.ndarray, *, method: str, block: int, seed: int,
                 reps: int = 400) -> tuple[float, float, float]:
     n = len(x)
     block = max(2, min(block, n))
     rng = np.random.default_rng(seed)
     nb = int(np.ceil(n / block))
-    stats = []
-    for _ in range(reps):
-        starts = rng.integers(0, max(1, n - block + 1), nb)
-        idx = np.concatenate([np.arange(s, min(n, s + block)) for s in starts])[:n]
-        stats.append(_corr(x[idx], y[idx], method))
-    arr = np.asarray(stats, float)
+    # One draw per replicate, in the original order, so results match the per-replicate loop exactly.
+    starts = np.stack([rng.integers(0, max(1, n - block + 1), nb) for _ in range(reps)])
+    # Every start is <= n - block, so no block runs past the end; cut each replicate to n.
+    idx = (starts[:, :, None] + np.arange(block)).reshape(reps, -1)[:, :n]
+    arr = _corr_rows(x[idx], y[idx], method)
     arr = arr[np.isfinite(arr)]
     if arr.size < 20:
         return float("nan"), float("nan"), float("nan")

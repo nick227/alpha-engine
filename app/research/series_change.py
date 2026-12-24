@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from app.research.series_panel import transform
+from app.research.series_panel import TRANSFORMS, PanelError, transform
 
 
 def update_changes(states: pd.DataFrame, kind: str, *, unit: str = "") -> pd.DataFrame:
@@ -37,8 +37,34 @@ def update_changes(states: pd.DataFrame, kind: str, *, unit: str = "") -> pd.Dat
 
 
 def interval_changes(states: pd.DataFrame, anchors: list[str], kind: str, *, unit: str = "") -> pd.Series:
-    """Change of the PIT level between consecutive anchor sessions."""
+    """Change of the PIT level between consecutive anchor sessions.
+
+    A change is emitted at an anchor when it and the previous anchor both have a finite level.
+    The arithmetic matches `transform` applied to the two levels.
+    """
     levels = states["value"]
+    if not levels.index.is_unique or len(set(anchors)) != len(anchors):
+        return _interval_changes_loop(levels, anchors, kind, unit=unit)
+    vals = levels.reindex(anchors).to_numpy(float)
+    finite = np.isfinite(vals)
+    keep = finite[1:] & finite[:-1]
+    prev, cur = vals[:-1][keep], vals[1:][keep]
+    index = pd.Index([a for a, k in zip(anchors[1:], keep) if k], dtype=object)
+    if kind not in TRANSFORMS:
+        raise PanelError(f"unknown transform {kind}")
+    if kind == "level":
+        out = cur
+    elif kind == "pct_change":
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out = np.where(prev != 0, cur / prev - 1.0, np.nan)
+    else:
+        out = cur - prev
+        if kind == "rate_bp" and unit == "percent":
+            out = out * 100.0
+    return pd.Series(out, index=index, dtype=float)
+
+
+def _interval_changes_loop(levels: pd.Series, anchors: list[str], kind: str, *, unit: str = "") -> pd.Series:
     out = {}
     prev = None
     for session in anchors:
