@@ -96,6 +96,7 @@ def spec_for(series: Series) -> DatasetSpec:
             "source": "US Energy Information Administration", "series": series.dataset_id,
             "eia_series_id": series.eia_id, "archive": f"{series.archive}.zip", "release": RELEASE[series.release],
             "available_at": f"applies_at+{DELAY_DAYS[series.release]}d",
+            "availability_basis": "estimated", "value_basis": "latest_revised",
             "note": "Latest revised values; historical revisions are not captured.",
         },
         quality_policy={"missing": "skip non-numeric values", "revisions": "latest only (bulk archive)"},

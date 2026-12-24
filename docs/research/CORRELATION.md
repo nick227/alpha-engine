@@ -26,7 +26,10 @@ Event studies are unchanged.
 - Aggregation is declared per Dataset: `last`, `sum`, `mean`, `published`, `count`.
 - Transforms are recorded in the spec: `level`, `diff`, `pct_change`, `rate_pp`, `rate_bp`, `count_change`.
 - Confirmatory Compare uses the recorded change transform. Levels are a shared-trend diagnostic.
-- Unknown availability is descriptive-only. Confirmatory Compare requires declared point-in-time availability.
+- Every Dataset has two facts (`app/research/availability.py`): `availability_basis` (`verified`, `estimated`, `unknown`) and `value_basis` (`vintaged`, `as_published`, `latest_revised`).
+- Unknown availability is descriptive-only. Confirmatory Compare requires known availability.
+- `pit_validated` needs verified release dates and no latest-revised values on both inputs. Otherwise the result is `pit_estimated`: it can still be confirmatory, but `market_pattern` stays false and the claim level is `validated_estimated_timing`.
+- Discover tags each association with its pair's status; the payload takes the weakest.
 - Research periods and holdout locks come from the spec. December 2023 is a market-research lock, not an engine constant.
 - The original WTI–XLE Finding is `wti_xle_v1` and is superseded by `wti_xle_v2`.
 

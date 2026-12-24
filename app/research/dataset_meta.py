@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.research.availability import basis
 from app.research.owner_store import parse_provenance
 
 DELAY = {
     "realtime_start": "ALFRED vintage day; usable from the next session",
     "session_close": "session close",
-    "publication_lag": "observation date plus publication lag",
+    "publication_lag": "estimated from the source's usual release schedule",
     "next_session": "available from the next session",
     "sec_filed": "SEC filing date",
     "unknown_availability": "availability unknown; descriptive only",
@@ -25,6 +26,7 @@ def display_fields(rec: dict[str, Any]) -> dict[str, Any]:
         "source": prov.get("source") or rec.get("source_kind") or "",
         "publication_delay": DELAY.get(knowable, knowable),
         "geography": rec.get("geography") or "",
+        **basis(rec),
     }
 
 
