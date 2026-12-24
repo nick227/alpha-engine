@@ -37,12 +37,20 @@ Already in `observations.db`: ALFRED vintages for selected FRED series, SEC XBRL
 - GDELT event date is not availability. EIA/ALFRED observation date is not availability.
 - Long-tail series with no obvious market link stay eligible.
 
+## Loaded acquisitions
+
+| Source | Datasets | Coverage | Availability rule | Module |
+|---|---|---|---|---|
+| GDELT 1.0 daily event counts (`normfiles/daily.csv`, `daily_country.csv`) | `gdelt:events:global` plus 25 countries (FIPS codes in `COUNTRIES`) | 1979-01-01 onward; six rows dated 1920-01-01..06 are artifacts and are dropped | Event dates before 2013-04-01 (the backfile) become available on 2013-04-01; later event dates the next day. Counts are not versioned. | `app/research/gdelt.py` |
+
+Raw downloads with checksums live in `~/alpha-research/raw/`. Register catalog specs with `python -m app.research.dataset_adapter seed`.
+
 ## Next acquisition after MR 2
 
 Adapters for these sources are still outstanding. MR 2 Studies read the existing warehouse only.
 
 1. EIA daily energy series, with an explicit availability rule
-2. GDELT events, mapping event date to `applies_at` and DATEADDED/file time to `available_at`
+2. GDELT daily counts loaded (above); event-level rows (DATEADDED as `available_at`) remain outstanding
 3. ALFRED expansion: retail sales, PCE, additional BLS/BEA mirrors
 4. NOAA GHCN subset for agricultural regions
 5. BTS T-100 and fare sample

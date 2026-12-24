@@ -4,6 +4,7 @@ A DatasetAdapter declares one Dataset and yields Observation or Event records.
 The warehouse writer persists them. Studies never fetch sources directly.
 
     python -m app.research.dataset_adapter list
+    python -m app.research.dataset_adapter seed      # register every catalog dataset spec
     python -m app.research.dataset_adapter ingest alfred --series DCOILWTICO --start 2014-01-01
 """
 from __future__ import annotations
@@ -77,6 +78,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
+    sub.add_parser("seed")
     ing = sub.add_parser("ingest")
     ing.add_argument("adapter")
     ing.add_argument("--series")
@@ -84,6 +86,11 @@ def main() -> int:
     ing.add_argument("--end")
     ing.add_argument("--since")
     a = ap.parse_args()
+    if a.cmd == "seed":
+        from app.research.research_adapters import seed_catalog
+        conn = WH.connect()
+        print(json.dumps({"seeded": seed_catalog(conn)}))
+        return 0
     ads = registry()
     if a.cmd == "list":
         print(json.dumps({k: v.spec.dataset_id for k, v in ads.items()}, indent=1))
