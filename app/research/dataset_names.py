@@ -106,6 +106,15 @@ def _storm_names() -> dict[str, str]:
 NAMES.update(_storm_names())
 
 
+def _drought_names() -> dict[str, str]:
+    from app.research.drought_monitor import catalog_specs, name
+
+    return {s.dataset_id: name(s.provenance["region"], s.provenance["level"]) for s in catalog_specs()}
+
+
+NAMES.update(_drought_names())
+
+
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
     if title:
         return title
