@@ -97,6 +97,15 @@ NAMES.update(_eia_names())
 NAMES.update(_bts_names())
 
 
+def _storm_names() -> dict[str, str]:
+    from app.research.noaa_storms import CLASSES
+
+    return {c.dataset_id: c.name for c in CLASSES}
+
+
+NAMES.update(_storm_names())
+
+
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
     if title:
         return title
