@@ -43,6 +43,7 @@ Already in `observations.db`: ALFRED vintages for selected FRED series, SEC XBRL
 |---|---|---|---|---|
 | GDELT 1.0 daily event counts (`normfiles/daily.csv`, `daily_country.csv`) | `gdelt:events:global` plus 25 countries (FIPS codes in `COUNTRIES`) | 1979-01-01 onward; six rows dated 1920-01-01..06 are artifacts and are dropped | Event dates before 2013-04-01 (the backfile) become available on 2013-04-01; later event dates the next day. Counts are not versioned. | `app/research/gdelt.py` |
 | EIA bulk archives (`PET.zip`, `NG.zip`) | 26 weekly series (`eia.SERIES`): petroleum stocks and flows, refinery utilization, product demand, retail diesel, natural gas storage (lower 48 and 5 regions) | 1982 onward for most petroleum stocks; 1990–1994 for flows and diesel; 2010 for gas storage | Petroleum report week end + 5 days; gas storage week end + 6 days; retail diesel date + 1 day. Latest revised values only: historical revisions are not captured. Retail gasoline, WTI and Henry Hub stay on ALFRED. | `app/research/eia.py` |
+| BTS TranStats T-100 Segment (All Carriers), one zip per year via the TranStats download form | `bts:t100:passengers`, `seats`, `departures`, `freight`: US monthly totals, summed over every carrier segment (foreign carriers included) | 1990 onward | First day of the fourth month after the data month (January -> May 1). Latest revised values only. | `app/research/bts_t100.py` |
 
 Raw downloads with checksums live in `~/alpha-research/raw/`. Register catalog specs with `python -m app.research.dataset_adapter seed`.
 
@@ -54,4 +55,4 @@ Adapters for these sources are still outstanding. MR 2 Studies read the existing
 2. GDELT daily counts loaded (above); event-level rows (DATEADDED as `available_at`) remain outstanding
 3. ALFRED expansion: retail sales, PCE, additional BLS/BEA mirrors
 4. NOAA GHCN subset for agricultural regions
-5. BTS T-100 and fare sample
+5. BTS T-100 monthly totals loaded (above); fare sample (DB1B) remains outstanding
