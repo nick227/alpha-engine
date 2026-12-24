@@ -1,0 +1,6 @@
+{
+  "id": "wti_brent_v1",
+  "title": "WTI and Brent crude oil prices",
+  "supported": true,
+  "unsupported": true
+}

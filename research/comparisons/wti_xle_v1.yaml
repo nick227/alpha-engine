@@ -1,0 +1,44 @@
+id: wti_xle_v1
+kind: compare
+mode: confirmatory
+frozen_at: "2026-12-23"
+statement: After dataset-aware transforms, WTI and XLE changes move together on the overlapping knowable sample.
+
+left:
+  dataset_id: alfred:DCOILWTICO
+  transform: pct_change
+right:
+  dataset_id: etf:XLE
+  transform: pct_change
+
+research_period:
+  start: "2011-04-07"
+  end: "2023-11-30"
+
+holdout:
+  lock_from: "2023-12-01"
+  source: sandbox_v1 last 36 months
+  access: forbidden
+
+methods: [pearson, spearman]
+lags: [0, 1, 5]
+expected_sign: positive
+
+validation:
+  min_n: 60
+  alpha: 0.05
+  min_abs_r: 0.05
+  block: 21
+  rolling_window: 63
+  require_ci_excludes_zero: true
+  require_rolling_sign: true
+  min_sign_share: 0.6
+  multiple_testing: holm_across_family
+
+confirmation:
+  require_untouched: true
+  note: Registered before results. MR 2 used overlapping oil history for a different event-study hypothesis.
+
+promotion:
+  allowed: false
+  reason: Correlation results never feed predictions, trading recommendations or execution.

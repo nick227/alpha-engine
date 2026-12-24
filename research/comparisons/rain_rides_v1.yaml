@@ -1,0 +1,43 @@
+id: rain_rides_v1
+kind: compare
+mode: confirmatory
+frozen_at: "2026-12-23"
+statement: Nonfinancial starter. Daily rainfall totals and bus ridership counts are compared after dataset-aware transforms.
+
+left:
+  dataset_id: synth:rainfall
+  transform: diff
+right:
+  dataset_id: synth:ridership
+  transform: count_change
+
+research_period:
+  start: "2018-01-01"
+  end: "2019-12-31"
+
+holdout:
+  lock_from: "2020-01-01"
+  source: synthetic fixture
+  access: forbidden
+
+methods: [pearson, spearman]
+lags: [0, 1]
+expected_sign: negative
+
+validation:
+  min_n: 40
+  alpha: 0.05
+  min_abs_r: 0.1
+  block: 7
+  rolling_window: 30
+  require_ci_excludes_zero: true
+  require_rolling_sign: true
+  min_sign_share: 0.6
+  multiple_testing: holm_across_family
+
+confirmation:
+  require_untouched: true
+
+promotion:
+  allowed: false
+  reason: Correlation results never feed predictions, trading recommendations or execution.

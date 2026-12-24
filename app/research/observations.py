@@ -1,8 +1,9 @@
 """Point-in-time observations for series without a home elsewhere: every FRED vintage from ALFRED.
 
-One local table, observations(series, entity, applies_at, available_at, value, vintage, meta). A row
-says: the value for `applies_at` (the period the number describes) as first published, or as revised,
-on `available_at`. Bars stay in pit_bars/price_bars; this table never copies them.
+One local table, observations(series, entity, applies_at, available_at, value, vintage, meta, ingested_at).
+A row says: the value for `applies_at` (the period the number describes) as first published, or as revised,
+on `available_at`. `ingested_at` is the warehouse write time and is never a research join key.
+Bars stay in pit_bars/price_bars; this table never copies them. Schema extensions live in warehouse.py.
 
 `asof(rows, sessions)` gives, per session d, the value a researcher could have seen at d's close: among
 rows with available_at <= d, the latest period, in its latest vintage published by d. This replaces the
@@ -61,8 +62,10 @@ def fred_ids(reg: dict[str, Any] | None = None) -> list[str]:
 
 
 def connect(path: Path = DB) -> sqlite3.Connection:
+    from app.research.warehouse import ensure
+
     conn = sqlite3.connect(path, timeout=120)
-    conn.executescript(DDL)
+    ensure(conn)
     return conn
 
 
@@ -135,9 +138,9 @@ def fetch_alfred(series: str, start: str, *, key: str, session=None) -> list[tup
 
 
 def upsert(conn: sqlite3.Connection, rows: Iterable[tuple]) -> int:
-    rows = list(rows)
-    conn.executemany("INSERT OR REPLACE INTO observations VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
-    return len(rows)
+    from app.research.warehouse import write_observations
+
+    return write_observations(conn, rows)
 
 
 def load(conn: sqlite3.Connection, series: str, entity: str = "") -> pd.DataFrame:

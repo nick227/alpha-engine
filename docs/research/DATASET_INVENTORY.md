@@ -1,0 +1,48 @@
+# Historical dataset inventory (Track B spike)
+
+Candidate sources for local research acquisition. Priority is historical depth, point-in-time integrity, affordability, and subject diversity. Obvious financial relationships are not required.
+
+Status: inventory only. No new adapters in this spike.
+
+Already in `observations.db`: ALFRED vintages for selected FRED series, SEC XBRL facts, Wikipedia pageviews, short ApeWisdom snapshots.
+
+| Domain | Source | Depth | Point-in-time | Licence / cost | Geography / grain | Ingest / storage | Verdict |
+|---|---|---|---|---|---|---|---|
+| Economic indicators | ALFRED / FRED | Many series from 1940s–2000s; warehouse load currently from ~2005 | Strong: `realtime_start` vintages | Free API key; FRED terms | US / national series | Already loaded for core macro; extend series list | P0 keep and extend |
+| Economic indicators | BLS API | Long published history | Weak: latest revised values only | Free key; public domain with citation | US | Use ALFRED mirrors for PIT studies | P0 via ALFRED, not BLS API |
+| Economic indicators | BEA API | NIPA from 1929/1947 depending on table | Weak: current values; vintage archives are separate | Free key; public domain | US | PIT needs ALFRED or BEA release archives | P0 via ALFRED where mirrored |
+| Energy | ALFRED `DCOILWTICO` | `applies_at` from 2005 in warehouse; contemporaneous vintages from 2011-04 | Strong after 2011-04; pre-2011 vintages collapse to first ALFRED date | Free | Cushing WTI daily | Already loaded | P0 for MR 2 with 2011 cut |
+| Energy | EIA API v2 RWTC | Daily WTI from 1986 | Latest published values; weekly stocks revised in monthly report | Free key; US public domain | US / series | Better pre-2011 price history than current ALFRED load; vintage story still needs care | P0 next energy adapter |
+| Geopolitical events | GDELT 1.0 / 2.0 | Events from 1979; 2.0 from 2015, 15-minute updates | Event date vs `DATEADDED` / file time must be stored separately | Free with attribution | Global, geocoded | Large files; keep local | P0 |
+| Weather | NOAA GHCN-Daily | Station records up to 175+ years | Observation date vs publication lag of 1–2 days | NOAA CC0; some non-US WMO commercial limits | Global stations | Bulk station files better than CDO API limits | P1 |
+| Transportation | BTS TranStats T-100 | Monthly from 1990 | Release lag; monthly grain | US government | US airports / carriers | Bulk downloads | P1 |
+| Transportation | BTS DB1B / DB1C | DB1B quarterly sample through 2025-06; DB1C monthly from 2025-07 | Quarterly/monthly release lag | US government | US itineraries, fares | Large; closest public airfare proxy | P1 |
+| Government spending | USAspending.gov | Awards from FY2001 | `action_date` vs last modified; DOD 90-day delay | Open with D&B limits | US, agency, place of performance | Bulk API, no key | P1 |
+| Corporate activity | SEC EDGAR | Filings; warehouse XBRL for 120 names | Strong: `filed` date | Public | US issuers | Already loaded for fundamentals | P1 extend coverage |
+| Agriculture | USDA NASS Quick Stats | Census years plus surveys; some series decades deep | Published estimates; revision vintages uneven | Free key; public domain with API notice | US national/state/county | 50k row API cap | P1 |
+| International trade | Census trade API | Monthly from 2010; totals from 1987 | ~40-day release lag; annual revisions | Free key; public domain | US partner/HS/port | Prefer Census over Comtrade for US PIT | P1 |
+| International trade | UN Comtrade | Annual from 1962 | Publication dates available; not a vintage archive | Free tier limited; redistribution restricted | Global | Licence weaker than Census | P1 only for non-US reporters |
+| Public attention | Wikipedia pageviews | Warehouse 2015-07 onward | Day D usable from D+1 | CC0 | Entity / article | Already loaded | P1 keep |
+| Employment | ALFRED ICSA, UNRATE | Warehouse ICSA/UNRATE | Strong vintages | Free | US | Already loaded | P1 keep |
+| Consumer behaviour | Census MARTS via ALFRED `RSAFS` | FRED 1992 onward; Census historical releases older | Use ALFRED vintages | Free | US monthly | Add series to ALFRED loader | P2 |
+| Consumer behaviour | BEA PCE via ALFRED | 1959 onward on FRED | Use ALFRED vintages | Free | US monthly | Add series to ALFRED loader | P2 |
+| Freight / shipping | BTS freight; public freight indices | Varies | Often latest revised | Mixed | US / global | Verify each index licence before ingest | P2 |
+
+## Acquisition rules
+
+- Keep backfills local. Do not put these stores on Railway.
+- Store `applies_at` and `available_at` separately for every new Dataset.
+- Prefer sources with vintages or explicit publication timestamps.
+- Do not treat latest-revised APIs (BLS, BEA, current FRED) as point-in-time.
+- GDELT event date is not availability. EIA/ALFRED observation date is not availability.
+- Long-tail series with no obvious market link stay eligible.
+
+## Next acquisition after MR 2
+
+Adapters for these sources are still outstanding. MR 2 Studies read the existing warehouse only.
+
+1. EIA daily energy series, with an explicit availability rule
+2. GDELT events, mapping event date to `applies_at` and DATEADDED/file time to `available_at`
+3. ALFRED expansion: retail sales, PCE, additional BLS/BEA mirrors
+4. NOAA GHCN subset for agricultural regions
+5. BTS T-100 and fare sample

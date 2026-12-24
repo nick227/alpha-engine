@@ -33,6 +33,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from app.research.warehouse import logical_sha256
+
 WH = Path(os.path.expanduser("~/alpha-research/warehouse"))
 ETF_CACHE = WH / "etf" / "etf_bars.parquet"
 OBS = WH / "observations.db"
@@ -122,7 +124,7 @@ def build(name: str = "sandbox_v1") -> dict:
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "code": F._commit(),
         "holdout_months": HOLDOUT_MONTHS, "lane": "macro",
         "inputs": [{"role": "etf_bars", "path": str(ETF_CACHE), "sha256": _sha(ETF_CACHE)},
-                   {"role": "observations", "path": str(OBS), "sha256": _sha(OBS)}],
+                   {"role": "observations", "path": str(OBS), "sha256": logical_sha256(OBS)}],
         "entities": {**{t: {"class": "equity_etf", "source": "yfinance (auto_adjust)"} for t in ETFS},
                      **{e: {"class": c_, "source": f"FRED {s}"} for e, (s, c_) in FRED_ENTITIES.items()}},
         "knowable_rules": {"entity_close": "the session's close (FRED: the date's first-published value)",

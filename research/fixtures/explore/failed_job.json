@@ -1,0 +1,16 @@
+{
+  "job_id": "job_failed_fixture",
+  "operation": "compare",
+  "status": "failed",
+  "progress": {
+    "phase": "failed"
+  },
+  "result_id": null,
+  "error": "unknown dataset synth:missing",
+  "contract": "research_job/v1",
+  "cancel_requested": false,
+  "service": {
+    "mode": "queue",
+    "worker": "online"
+  }
+}

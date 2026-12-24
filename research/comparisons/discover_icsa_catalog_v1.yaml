@@ -1,0 +1,163 @@
+id: discover_icsa_catalog_v1
+kind: discover
+mode: exploratory
+frozen_at: '2026-12-23'
+left:
+  dataset_id: alfred:ICSA
+  transform: diff
+collection:
+- dataset_id: alfred:DCOILBRENTEU
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:DCOILWTICO
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:DEXJPUS
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:DEXUSEU
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:DEXUSUK
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:DFII10
+  transform: rate_bp
+  entity: ''
+- dataset_id: alfred:DGS10
+  transform: rate_bp
+  entity: ''
+- dataset_id: alfred:DGS2
+  transform: rate_bp
+  entity: ''
+- dataset_id: alfred:DGS3MO
+  transform: rate_bp
+  entity: ''
+- dataset_id: alfred:DHHNGSP
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:DTWEXBGS
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:FEDFUNDS
+  transform: rate_bp
+  entity: ''
+- dataset_id: alfred:M2SL
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:T10Y2Y
+  transform: rate_bp
+  entity: ''
+- dataset_id: alfred:T5YIE
+  transform: rate_bp
+  entity: ''
+- dataset_id: alfred:UNRATE
+  transform: rate_pp
+  entity: ''
+- dataset_id: alfred:VIXCLS
+  transform: pct_change
+  entity: ''
+- dataset_id: alfred:VXVCLS
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:DIA
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:IWM
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:QQQ
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:SPY
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLB
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLE
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLF
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLI
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLK
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLP
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLU
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLV
+  transform: pct_change
+  entity: ''
+- dataset_id: etf:XLY
+  transform: pct_change
+  entity: ''
+- dataset_id: wiki_pageviews
+  transform: pct_change
+  entity: XOM
+excluded:
+- dataset_id: alfred:BAMLC0A0CM
+  name: Investment-grade credit spread
+  frequency: daily
+  transform: rate_bp
+  entity: ''
+  knowable: realtime_start
+  eligible: false
+  reason: insufficient_coverage
+- dataset_id: alfred:BAMLH0A0HYM2
+  name: High-yield credit spread
+  frequency: daily
+  transform: rate_bp
+  entity: ''
+  knowable: realtime_start
+  eligible: false
+  reason: insufficient_coverage
+- dataset_id: apewisdom_mentions
+  name: Reddit mention counts (XOM)
+  frequency: daily
+  transform: count_change
+  entity: XOM
+  knowable: available_at = fetch timestamp; no history exists, so it is collected
+    forward-only
+  eligible: false
+  reason: insufficient_coverage
+- dataset_id: sec_edgar_xbrl
+  name: SEC company financials
+  frequency: quarterly
+  transform: pct_change
+  entity: ''
+  knowable: sec_filed
+  eligible: false
+  reason: series_not_mapped
+research_period:
+  start: '2014-01-09'
+  end: '2023-11-30'
+holdout:
+  lock_from: '2023-12-01'
+  source: sandbox_v1 last 36 months
+  access: forbidden
+methods:
+- pearson
+- spearman
+lags:
+- 0
+- 1
+validation:
+  min_n: 40
+  alpha: 0.05
+  min_abs_r: 0.0
+  block: 8
+  rolling_window: 24
+  require_ci_excludes_zero: false
+  require_rolling_sign: false
+  multiple_testing: bh_across_collection
+promotion:
+  allowed: false
+  reason: Correlation results never feed predictions, trading recommendations or execution.

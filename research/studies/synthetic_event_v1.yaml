@@ -1,0 +1,62 @@
+id: synthetic_event_v1
+version: 1
+family: synthetic_event
+frozen_at: "2026-12-23"
+statement_note: Domain-independence check. The engine must run a non-oil Event hypothesis from this spec alone.
+
+clock:
+  strict: true
+  occurrence_session: first session after available_at
+
+availability:
+  series: null
+  contemporaneous_from: "2020-01-02"
+  note: Synthetic events carry explicit applies_at and available_at.
+
+study_period:
+  start: "2020-01-02"
+  end: "2021-12-31"
+
+holdout:
+  lock_from: "2022-01-03"
+  source: synthetic fixture
+  access: forbidden
+
+hypotheses:
+  - id: festival_notice
+    statement: After a synthetic festival notice becomes available, SYN_MKT subsequent returns exceed the non-occurrence baseline.
+    condition:
+      id: festival_notice
+      kind: event
+      dataset_id: synth_city
+      event_type: festival
+    expected_excess:
+      SYN_MKT: positive
+
+outcomes:
+  source: frame
+  assets: [SYN_MKT]
+  benchmark: null
+  horizons: [3]
+  excess: false
+  return: close_to_close
+
+baseline:
+  kind: non_occurrence_sessions
+  same_horizon: true
+
+validation:
+  min_independent: 8
+  thin_to_horizon: true
+  holm_alpha: 0.05
+  require_ci_excludes_zero: true
+  require_split_half_same_sign: true
+  require_direction_match: true
+  multiple_testing: holm_across_family
+
+promotion:
+  allowed: false
+  reason: Findings never feed trading calculations or execution.
+
+reproducibility:
+  record: [spec_sha256, observations_logical_sha256, outcomes_sha256, code_commit]

@@ -41,6 +41,13 @@ otherwise.
   (`~/alpha-research/warehouse`, not deployed) by `python -m app.research.incremental_refresh run`. It is committed and
   shipped with deploys. It is rebuilt manually when new evidence exists; it is not scheduled (handbook §3.3).
 - **Holdout:** locked from 2026-05-28; agents may not access it.
+- **Empirical research foundation:** Datasets, Observations, Events, Conditions, Occurrences, Studies and Findings.
+  Read `docs/research/RESEARCH_FOUNDATION.md` before changing the warehouse, adapters, or event studies.
+  Event-study execution, frozen specs, and outstanding `within`/adapter gaps: `docs/research/EVENT_STUDY.md`.
+  Compare/Discover correlation engine: `docs/research/CORRELATION.md`.
+  Private dataset import: `docs/research/DATASET_IMPORT.md`.
+  Result contract: `docs/research/RESULT_CONTRACT.md`. MR 6 API/jobs: `docs/research/MR6_API_JOBS.md`.
+  Dataset acquisition candidates: `docs/research/DATASET_INVENTORY.md`.
 
 ## Securities
 - Identity (canonical symbol, aliases, kind, names, issuer CIK) lives in `config/securities.yaml` plus the

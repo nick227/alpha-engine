@@ -1,0 +1,34 @@
+id: unrate_icsa_v1
+kind: compare
+mode: exploratory
+frozen_at: "2026-12-23"
+statement: After declared transforms, unemployment-rate changes and initial jobless claims are compared on knowable observations.
+methodology: correlation/v2
+left:
+  dataset_id: alfred:UNRATE
+  transform: rate_pp
+right:
+  dataset_id: alfred:ICSA
+  transform: diff
+research_period:
+  start: "2015-07-01"
+  end: "2023-11-30"
+holdout:
+  lock_from: "2023-12-01"
+  source: sandbox_v1 last 36 months
+  access: forbidden
+methods: [pearson, spearman]
+lags: [0, 1]
+expected_sign: positive
+validation:
+  min_n: 40
+  alpha: 0.05
+  min_abs_r: 0.0
+  block: 8
+  rolling_window: 24
+  require_ci_excludes_zero: false
+  require_rolling_sign: false
+  multiple_testing: holm_across_family
+promotion:
+  allowed: false
+  reason: Correlation results never feed predictions, trading recommendations or execution.
