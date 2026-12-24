@@ -143,6 +143,15 @@ def _fare_names() -> dict[str, str]:
 NAMES.update(_fare_names())
 
 
+def _spending_names() -> dict[str, str]:
+    from app.research.usaspending import SERIES
+
+    return {s.dataset_id: s.name for s in SERIES}
+
+
+NAMES.update(_spending_names())
+
+
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
     if title:
         return title
