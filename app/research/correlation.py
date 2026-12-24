@@ -22,14 +22,17 @@ from app.research.series_panel import PanelError
 
 def compare(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
             out_dir: Path | None = None, exposure_path: Path | None = None,
-            persist: bool = True, versions: dict[str, int] | None = None) -> dict[str, Any]:
+            persist: bool = True, versions: dict[str, int] | None = None,
+            on_progress=None, should_cancel=None) -> dict[str, Any]:
     spec = freeze(spec) if "spec_sha256" not in spec else spec
     if spec["kind"] != "compare":
         raise SpecError("compare() requires kind=compare")
+    _tick(on_progress, should_cancel, "load", 0, 5)
     _guard_confirmation(spec, exposure_path)
     left_conn, left = resolve_dataset(spec["left"]["dataset_id"], owner_id=owner_id, warehouse=warehouse)
     right_conn, right = resolve_dataset(spec["right"]["dataset_id"], owner_id=owner_id, warehouse=warehouse)
     try:
+        _tick(on_progress, should_cancel, "align", 1, 5)
         _guard_descriptive(spec, left, right)
         panel = align_pair(left_conn, spec["left"]["dataset_id"], spec["right"]["dataset_id"], spec,
                            owner_id=owner_id, left_entity=spec["left"].get("entity", ""),
@@ -37,12 +40,15 @@ def compare(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
                            left_conn=left_conn, right_conn=right_conn, versions=versions)
     finally:
         close_all(left_conn, right_conn)
+    _tick(on_progress, should_cancel, "correlate", 2, 5)
     rows = _family(panel, spec)
+    _tick(on_progress, should_cancel, "validate", 3, 5)
     _adjust(rows, method="holm")
     findings = [_finding(spec, row) for row in rows]
     payload = _payload(spec, warehouse, panel, findings, owner_id, kind="compare", recs=[left, right],
                        versions=versions)
     if persist:
+        _tick(on_progress, should_cancel, "write", 4, 5)
         dest = out_dir or IO.out_dir_for(spec["id"], [left, right], owner_id)
         IO.write_json(dest / "finding.json", payload)
         write_compare_result(dest, payload, chart_from_panel(panel))
@@ -51,10 +57,11 @@ def compare(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
 
 def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
              out_dir: Path | None = None, exposure_path: Path | None = None,
-             persist: bool = True) -> dict[str, Any]:
+             persist: bool = True, on_progress=None, should_cancel=None) -> dict[str, Any]:
     from app.research.correlation_discover import discover as run
     return run(spec, warehouse=warehouse, owner_id=owner_id, out_dir=out_dir,
-               exposure_path=exposure_path, persist=persist)
+               exposure_path=exposure_path, persist=persist,
+               on_progress=on_progress, should_cancel=should_cancel)
 
 
 def _guard_descriptive(spec: dict[str, Any], left: dict[str, Any], right: dict[str, Any]) -> None:
@@ -153,6 +160,14 @@ def _counts(findings: list[dict[str, Any]]) -> dict[str, int]:
     for f in findings:
         out[f["verdict"]] = out.get(f["verdict"], 0) + 1
     return out
+
+
+def _tick(on_progress, should_cancel, phase: str, completed: int, total: int) -> None:
+    if should_cancel and should_cancel():
+        from app.research.job_cancel import JobCancelled
+        raise JobCancelled()
+    if on_progress:
+        on_progress({"phase": phase, "completed": completed, "total": total, "message": phase})
 
 
 def _record_pair(spec: dict[str, Any], right_id: str, exposure_path: Path | None) -> None:

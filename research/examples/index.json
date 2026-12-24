@@ -1,0 +1,6 @@
+[
+  {"id": "wti_xle_v2", "title": "WTI crude oil and the energy sector ETF", "supported": true, "unsupported": true},
+  {"id": "wti_brent_v1", "title": "WTI and Brent crude oil prices", "supported": true, "unsupported": true},
+  {"id": "spy_unrate_v1", "title": "S&P 500 ETF and unemployment rate", "supported": false, "unsupported": true},
+  {"id": "unrate_icsa_v1", "title": "Unemployment rate and initial jobless claims", "supported": true, "unsupported": true}
+]

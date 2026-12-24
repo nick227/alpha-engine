@@ -1,35 +1,53 @@
 # MR 6 API and execution jobs
 
-MR 5 prepares the seam. MR 6 implements the HTTP API. CadenceDesk UI stays later.
+Research HTTP API and persistent jobs. CadenceDesk UI stays later.
 
-## Jobs
+## Runtime
 
-Local jobs live under `~/alpha-research/warehouse/jobs/` or `private/<owner>/jobs/`.
+- Research API: `python -m app.research.research_api` on `127.0.0.1:8091`
+- Worker: `python -m app.research.research_worker`
+- CadenceDesk authenticates the user and proxies `/api/research` with `X-Internal-Key` and `X-Research-User`
+- Warehouse, private uploads, jobs and results stay on the local research host
 
-```
-python -m app.research.research_jobs submit --kind discover --spec discover_wti_catalog_v1
-python -m app.research.research_jobs run --job job_...
-```
+The Railway read API on port 8090 continues to serve compact Findings. The 3.4 GB research warehouse is not attached to that service.
 
-Kinds: `compare`, `discover`, `catalog_discover`, `event_analysis`.
+## Identity
 
-A job records `queued`, `running`, `succeeded` or `failed`, execution time, and the Finding hash.
+Owner identity comes from `X-Research-User`. Request bodies do not confer ownership. CadenceDesk user ids are mapped onto private owner ids. Cross-owner access returns 404.
 
-## API shape for MR 6
-
-Owner identity comes from authentication. Request bodies do not confer ownership.
+## Resources
 
 | Method | Path | Role |
 |---|---|---|
-| GET | `/research/catalog` | Eligible datasets, names, coverage, exclusion reasons |
-| POST | `/research/jobs` | Submit Compare, Discover or event analysis |
-| GET | `/research/jobs/{id}` | Job status |
-| GET | `/research/results/{id}` | `research_result/v1` |
-| POST | `/research/datasets/preview` | Private import preview |
-| POST | `/research/datasets` | Confirm import |
+| GET | `/research/v1/datasets` | Catalog and caller private datasets |
+| GET | `/research/v1/datasets/{id}` | Inspect coverage and eligibility |
+| GET | `/research/v1/datasets/{id}/preview` | Observation sample |
+| POST | `/research/v1/datasets/preview` | Upload preview |
+| POST | `/research/v1/datasets` | Confirm import |
+| PATCH/PUT/DELETE | `/research/v1/datasets/{id}` | Rename, replace, delete |
+| POST | `/research/v1/jobs` | Submit Compare or Discover |
+| GET | `/research/v1/jobs/{id}` | Status and progress |
+| POST | `/research/v1/jobs/{id}/cancel` | Cancel queued or running jobs |
+| GET | `/research/v1/results/{id}` | `research_result/v1` |
+| GET/POST | `/research/v1/saved` | Saved research |
+| GET | `/research/v1/examples` | Starter catalog comparisons |
 
-Private results never enter shared catalog responses.
+## Jobs
 
-## Execution
+Persistent queue: `~/alpha-research/warehouse/jobs.db`.
 
-Research stays local. Jobs read the warehouse and write Findings plus `result.json`. They do not fetch sources and do not write trading state.
+Statuses: `queued`, `running`, `completed`, `failed`, `cancelled`.
+
+Duplicate queued or running requests reuse the existing job. Completed results are reused only when inputs, methodology, permissions and dataset versions match.
+
+Per-user limits: 1 running job, 3 queued jobs. Discover runs one at a time.
+
+On restart, stale `running` jobs return to `queued` unless cancellation was requested.
+
+## Starter examples
+
+Committed under `research/examples/`: `wti_xle_v2`, `wti_brent_v1`, `spy_unrate_v1`, `unrate_icsa_v1`. Synthetic fixtures are excluded. Reopening an example returns an editable exploratory Compare configuration.
+
+## Deployment
+
+Keep interactive Compare and Discover on the research worker. Keep historical backfills and warehouse rebuilds off the interactive read API. A later production placement would use a separate Railway research service and volume, with private user data under `private/<owner>/`.

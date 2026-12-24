@@ -16,7 +16,7 @@ from app.research.series_panel import AccessError, PanelError
 
 def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
              out_dir: Path | None = None, exposure_path: Path | None = None,
-             persist: bool = True) -> dict[str, Any]:
+             persist: bool = True, on_progress=None, should_cancel=None) -> dict[str, Any]:
     spec = freeze(spec) if "spec_sha256" not in spec else spec
     if spec["kind"] != "discover":
         raise SpecError("discover() requires kind=discover")
@@ -30,7 +30,15 @@ def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
     charts: dict[str, Any] = {}
     opened = [left_conn]
     try:
-        for item in spec["collection"]:
+        total = len(spec["collection"])
+        for index, item in enumerate(spec["collection"], 1):
+            if should_cancel and should_cancel():
+                from app.research.job_cancel import JobCancelled
+                raise JobCancelled()
+            if on_progress:
+                on_progress({"phase": "pair", "completed": index - 1, "total": total,
+                             "current": item["dataset_id"],
+                             "message": f"pair {index} of {total}"})
             try:
                 right_conn, right_rec = resolve_dataset(
                     item["dataset_id"], owner_id=owner_id, warehouse=warehouse)
@@ -55,6 +63,12 @@ def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
             C._record_pair(spec, item["dataset_id"], exposure_path)
     finally:
         close_all(*opened)
+    if should_cancel and should_cancel():
+        from app.research.job_cancel import JobCancelled
+        raise JobCancelled()
+    if on_progress:
+        on_progress({"phase": "multiple_testing", "completed": len(spec["collection"]),
+                     "total": len(spec["collection"]), "message": "multiple testing"})
     C._adjust(associations, method="bh")
     payload = C._payload(spec, warehouse, {"coverage": {}, "left_meta": {
         "dataset_id": left_rec["dataset_id"], "entity": spec["left"].get("entity", ""),
@@ -67,6 +81,9 @@ def discover(spec: dict[str, Any], *, warehouse: Path, owner_id: str = "",
     payload["execution_seconds"] = (datetime.now(timezone.utc) - started).total_seconds()
     payload["finding_sha256"] = IO.finding_sha256(payload)
     if persist:
+        if on_progress:
+            on_progress({"phase": "write", "completed": len(spec["collection"]),
+                         "total": len(spec["collection"]), "message": "write"})
         dest = out_dir or IO.out_dir_for(spec["id"], recs, owner_id)
         IO.write_json(dest / "discovery.json", payload)
         write_discover_result(dest, payload, charts)

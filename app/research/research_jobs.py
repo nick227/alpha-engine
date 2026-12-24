@@ -1,79 +1,38 @@
-"""Local research execution jobs. HTTP API is MR 6; this is the job seam."""
+"""Local research execution jobs. HTTP API uses the same persistent queue."""
 from __future__ import annotations
 
 import argparse
 import json
-import time
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any
-from uuid import uuid4
 
-from app.research.correlation_io import WH, write_json
+from app.research.job_store import connect, get_job
+from app.research.job_submit import public_job, submit
+from app.research.research_worker import run_once
 
-JOBS = WH / "jobs"
-KINDS = frozenset({"compare", "discover", "event_analysis", "catalog_discover"})
+KINDS = frozenset({"compare", "discover", "catalog_discover"})
 
 
-def submit(kind: str, spec_id: str, *, owner_id: str = "", params: dict[str, Any] | None = None) -> dict[str, Any]:
+def submit_job(kind: str, spec_id: str, *, owner_id: str = "", params: dict | None = None) -> dict:
     if kind not in KINDS:
         raise ValueError(f"unknown job kind {kind}")
-    job = {
-        "job_id": f"job_{uuid4().hex[:12]}", "kind": kind, "spec_id": spec_id,
-        "owner_id": owner_id, "params": params or {}, "status": "queued",
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "contract": "research_job/v1",
-    }
-    write_json(_path(job["job_id"], owner_id), job)
-    return job
+    operation = "discover" if kind in {"discover", "catalog_discover"} else "compare"
+    configuration = dict(params or {})
+    configuration.setdefault("id", spec_id)
+    if kind == "catalog_discover":
+        configuration.setdefault("left", {"dataset_id": (params or {}).get("left") or spec_id})
+    return submit(owner_id or "localcli", operation, configuration)
 
 
-def run_job(job_id: str, *, owner_id: str = "") -> dict[str, Any]:
-    path = _path(job_id, owner_id)
-    job = json.loads(path.read_text())
-    job["status"] = "running"
-    job["started_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    write_json(path, job)
-    t0 = time.perf_counter()
+def run_job(job_id: str, *, owner_id: str = "") -> dict:
+    owner = owner_id or "localcli"
+    conn = connect()
     try:
-        job["result"] = _execute(job)
-        job["status"] = "succeeded"
-    except Exception as exc:
-        job["status"] = "failed"
-        job["error"] = str(exc)
-    job["execution_seconds"] = time.perf_counter() - t0
-    job["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    write_json(path, job)
-    return job
-
-
-def _execute(job: dict[str, Any]) -> dict[str, Any]:
-    from app.research.correlation_spec import load as load_compare
-    from app.research.warehouse import DB
-
-    if job["kind"] == "compare":
-        from app.research import correlation as C
-        payload = C.compare(load_compare(job["spec_id"]), warehouse=DB, owner_id=job["owner_id"])
-        return {"id": payload["id"], "finding_sha256": payload["finding_sha256"]}
-    if job["kind"] == "discover":
-        from app.research import correlation as C
-        payload = C.discover(load_compare(job["spec_id"]), warehouse=DB, owner_id=job["owner_id"])
-        return {"id": payload["id"], "finding_sha256": payload["finding_sha256"]}
-    if job["kind"] == "catalog_discover":
-        from app.research.catalog_discover import run_study
-        left = job["params"]["left"]
-        payload = run_study(job["spec_id"], left, warehouse=DB, owner_id=job["owner_id"],
-                            start=job["params"].get("start", "2015-07-01"),
-                            end=job["params"].get("end", "2023-11-30"),
-                            entities=job["params"].get("entities"))
-        return {"id": payload["id"], "finding_sha256": payload["finding_sha256"],
-                "execution_seconds": payload.get("execution_seconds")}
-    raise ValueError("event_analysis jobs run through event_study CLI in MR 5")
-
-
-def _path(job_id: str, owner_id: str) -> Path:
-    root = WH / "private" / owner_id / "jobs" if owner_id else JOBS
-    return root / f"{job_id}.json"
+        job = get_job(conn, job_id, owner)
+    finally:
+        conn.close()
+    if job is None:
+        raise ValueError(f"unknown job {job_id}")
+    ran = run_once()
+    return ran or job
 
 
 def main() -> int:
@@ -82,15 +41,15 @@ def main() -> int:
     s = sub.add_parser("submit")
     s.add_argument("--kind", required=True)
     s.add_argument("--spec", required=True)
-    s.add_argument("--owner", default="")
+    s.add_argument("--owner", default="localcli")
     r = sub.add_parser("run")
     r.add_argument("--job", required=True)
-    r.add_argument("--owner", default="")
+    r.add_argument("--owner", default="localcli")
     a = ap.parse_args()
     if a.cmd == "submit":
-        print(json.dumps(submit(a.kind, a.spec, owner_id=a.owner), indent=1))
+        print(json.dumps(public_job(submit_job(a.kind, a.spec, owner_id=a.owner)), indent=1))
         return 0
-    print(json.dumps(run_job(a.job, owner_id=a.owner), indent=1, default=str))
+    print(json.dumps(public_job(run_job(a.job, owner_id=a.owner)), indent=1, default=str))
     return 0
 
 

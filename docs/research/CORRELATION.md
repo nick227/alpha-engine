@@ -59,4 +59,4 @@ Catalog Discover writes weak, null and insufficient-sample associations. Ineligi
 
 ## Outstanding
 
-MR 6: HTTP API and execution jobs over `research_result/v1`. CadenceDesk Explore stays later.
+HTTP API and execution jobs: `docs/research/MR6_API_JOBS.md`. CadenceDesk Explore stays later.
