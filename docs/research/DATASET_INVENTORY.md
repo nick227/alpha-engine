@@ -48,6 +48,7 @@ Already in `observations.db`: ALFRED vintages for selected FRED series, SEC XBRL
 | US Drought Monitor (NDMC, USDA, NOAA) statistics service | 10 weekly series: contiguous US share of area in moderate, severe, extreme and exceptional drought; severe-or-worse share for Iowa, Illinois, Nebraska, Kansas, Texas and California | Weekly from 2000-01-04 | Tuesday map released Thursday: map date + 2 days (estimated from the fixed schedule). Maps are not revised (as published). | `app/research/drought_monitor.py` |
 | USGS ComCat earthquake catalog (FDSN event service) | 5 daily count series: worldwide magnitude 5+, 6+ and 7+; Oklahoma-area magnitude 3+ (wastewater-injection earthquakes); California-area magnitude 4+ | Daily from 1973-01-01, zero-filled | Next day from 2000; 45 days before 2000 (PDE bulletins). Both estimated. Magnitudes and locations are revised after review (latest revised). | `app/research/usgs_quakes.py` |
 | NOAA GHCN-Daily station files (`by_station/*.csv.gz`) | 37 daily series at 17 stations (`noaa_ghcn.STATIONS`): max temperature and precipitation everywhere, snowfall at New York, Chicago and Minneapolis; US cities, farm-belt stations, London, Tokyo, Beijing, Mumbai, Sao Paulo | Full station history (Central Park from 1869, Champaign from 1902); international stations end around August 2025 in GHCN | Observation date + 2 days (estimated). Quality-flagged values are rejected; values are the latest GHCN release. Temperature rolls up by mean, rain and snow by sum. | `app/research/noaa_ghcn.py` |
+| BTS Average Domestic Airline Itinerary Fares (DB1B 10% ticket sample), one spreadsheet per quarter | US average fare plus fares from ATL, ORD, DFW, DEN, LAX and JFK (nominal USD) | Quarterly from 1993 Q1 | First day of the sixth month after the quarter's last month (estimated). Latest published values. | `app/research/bts_fares.py` |
 
 Raw downloads with checksums live in `~/alpha-research/raw/`. Register catalog specs with `python -m app.research.dataset_adapter seed`.
 
@@ -59,4 +60,4 @@ Adapters for these sources are still outstanding. MR 2 Studies read the existing
 2. GDELT daily counts loaded (above); event-level rows (DATEADDED as `available_at`) remain outstanding
 3. ALFRED expansion: retail sales, PCE, additional BLS/BEA mirrors
 4. NOAA GHCN subset for agricultural regions
-5. BTS T-100 monthly totals loaded (above); fare sample (DB1B) remains outstanding
+5. BTS T-100 monthly totals loaded (above); DB1B average fares loaded (above); route-level DB1B market data remains outstanding

@@ -85,6 +85,8 @@ def _catalog_specs() -> list[DatasetSpec]:
     out.extend(drought_specs())
     from app.research.usgs_quakes import catalog_specs as quake_specs
     out.extend(quake_specs())
+    from app.research.bts_fares import catalog_specs as fare_specs
+    out.extend(fare_specs())
     return out
 
 
@@ -122,6 +124,8 @@ def adapters() -> dict[str, Any]:
     out["drought_monitor"] = DroughtMonitorBundle()
     from app.research.usgs_quakes import UsgsQuakesBundle
     out["usgs_quakes"] = UsgsQuakesBundle()
+    from app.research.bts_fares import BtsFaresBundle
+    out["bts_fares"] = BtsFaresBundle()
     return out
 
 

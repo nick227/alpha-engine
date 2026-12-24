@@ -134,6 +134,15 @@ for _id, _name in _noaa_names().items():
     NAMES.setdefault(_id, _name)
 
 
+def _fare_names() -> dict[str, str]:
+    from app.research.bts_fares import AIRPORTS, NATIONAL, dataset_id, name
+
+    return {dataset_id(key): name(key) for key in (NATIONAL, *AIRPORTS)}
+
+
+NAMES.update(_fare_names())
+
+
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
     if title:
         return title
