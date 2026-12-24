@@ -34,3 +34,22 @@ def test_seed_catalog_registers_noaa_and_panel_reads_series(tmp_path: Path) -> N
     frame = native_panel(conn, rec)
     assert list(frame["value"]) == [5.0]
     conn.close()
+
+
+def test_expanded_stations_elements_and_rollups() -> None:
+    from app.research.dataset_names import display_name
+    from app.research.noaa_ghcn import catalog_specs, specs_by_id
+
+    specs = specs_by_id()
+    assert len(catalog_specs()) == 17 * 2 + 3
+    assert specs["noaa:USW00094728:TMAX"].aggregation == "mean"
+    assert specs["noaa:USW00094728:PRCP"].aggregation == "sum"
+    assert specs["noaa:USW00094846:SNOW"].aggregation == "sum"
+    assert "noaa:USW00023183:SNOW" not in specs
+    assert display_name("noaa:JA000047662:TMAX") == "Tokyo max temperature"
+    assert display_name("noaa:USW00094728:TMAX") == "New York Central Park max temperature"
+
+
+def test_snow_is_whole_millimetres() -> None:
+    sample = "USW00094846,20180102,SNOW,51,,,W,\n"
+    assert parse_station_csv(sample, "USW00094846", "SNOW", start="2018-01-01")[0][4] == 51.0

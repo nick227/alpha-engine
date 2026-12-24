@@ -124,6 +124,16 @@ def _quake_names() -> dict[str, str]:
 NAMES.update(_quake_names())
 
 
+def _noaa_names() -> dict[str, str]:
+    from app.research.noaa_ghcn import catalog_specs, name
+
+    return {s.dataset_id: name(s.provenance["station"], s.provenance["element"]) for s in catalog_specs()}
+
+
+for _id, _name in _noaa_names().items():
+    NAMES.setdefault(_id, _name)
+
+
 def display_name(dataset_id: str, *, entity: str = "", title: str = "") -> str:
     if title:
         return title

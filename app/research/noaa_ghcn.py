@@ -20,11 +20,31 @@ STATIONS = {
     "USW00024233": "Seattle-Tacoma Airport",
     "USW00014922": "Minneapolis-St Paul Airport",
     "USC00186350": "Des Moines agriculture",
+    "USW00013874": "Atlanta Airport",
+    "USW00003927": "Dallas-Fort Worth Airport",
+    "USW00012839": "Miami Airport",
+    "USC00118740": "Champaign, Illinois agriculture",
+    "UKM00003772": "London Heathrow",
+    "JA000047662": "Tokyo",
+    "CHM00054511": "Beijing",
+    "IN012070800": "Mumbai Santacruz",
+    "BR00E3-0520": "Sao Paulo Airport",
 }
+# Daily values roll up to weeks or months by element: temperature is averaged, rain and snow are summed.
 ELEMENTS = {
-    "TMAX": {"unit": "celsius", "scale": 0.1, "transform": "diff"},
-    "PRCP": {"unit": "mm", "scale": 0.1, "transform": "level"},
+    "TMAX": {"unit": "celsius", "scale": 0.1, "transform": "diff", "aggregation": "mean", "label": "max temperature"},
+    "PRCP": {"unit": "mm", "scale": 0.1, "transform": "level", "aggregation": "sum", "label": "precipitation"},
+    "SNOW": {"unit": "mm", "scale": 1.0, "transform": "level", "aggregation": "sum", "label": "snowfall"},
 }
+EXTRA_ELEMENTS = {"USW00094728": ("SNOW",), "USW00094846": ("SNOW",), "USW00014922": ("SNOW",)}
+
+
+def station_elements(station: str) -> tuple[str, ...]:
+    return ("TMAX", "PRCP") + EXTRA_ELEMENTS.get(station, ())
+
+
+def name(station: str, element: str) -> str:
+    return f"{STATIONS[station]} {ELEMENTS[element]['label']}"
 
 
 def dataset_id(station: str, element: str) -> str:
@@ -37,7 +57,7 @@ def spec_for(station: str, element: str) -> DatasetSpec:
         dataset_id=dataset_id(station, element), kind="observation",
         knowable="publication_lag", licence="NOAA GHCN-Daily CC0; some non-US WMO limits",
         unit=meta["unit"], geography=STATIONS.get(station, station), frequency="daily",
-        aggregation="last", default_transform=meta["transform"], source_kind="noaa_ghcn",
+        aggregation=meta["aggregation"], default_transform=meta["transform"], source_kind="noaa_ghcn",
         provenance={"source": "NOAA GHCN-Daily", "station": station, "element": element,
                     "series": dataset_id(station, element), "available_at": f"applies_at+{LAG_DAYS}d"},
         quality_policy={"missing": "null", "quality_flag": "reject"},
@@ -45,7 +65,7 @@ def spec_for(station: str, element: str) -> DatasetSpec:
 
 
 def catalog_specs() -> list[DatasetSpec]:
-    return [spec_for(station, element) for station in STATIONS for element in ELEMENTS]
+    return [spec_for(station, element) for station in STATIONS for element in station_elements(station)]
 
 
 def parse_station_csv(text: str, station: str, element: str, *, start: str,
@@ -97,7 +117,7 @@ class NoaaGhcnBundle:
         cache: dict[str, str] = {}
         for station in STATIONS:
             cache[station] = fetch_station(station)
-            for element in ELEMENTS:
+            for element in station_elements(station):
                 rows.extend(parse_station_csv(cache[station], station, element, start=start, end=end))
         return IngestBatch(observations=rows)
 
