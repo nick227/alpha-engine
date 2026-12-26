@@ -221,7 +221,10 @@ OUTPUTS: tuple[Output, ...] = (
             _c(TP_PACK, "research", "range text with base rates"),
             _c("server/src/services/ai/evidence/alphaEngineForecastEvidence.js", "research"),
         ),
-        notes="Equities only (139 on 2026-12-04); ETFs, including SPY and QQQ, have no production range.",
+        notes=("Equities only (139 on 2026-12-04); ETFs, including SPY and QQQ, have no production range. "
+               "The 21-session horizon is withdrawn from consumers (2026-12-26: backtest coverage 74.6% against 80%, "
+               "too_narrow); Trading Platform passes on only the 5-session band "
+               "(server/src/services/alphaEngine/rangeHorizons.js). It stays computed here for research."),
     ),
     Output(
         "price_range_etf_shadow", "calculation", "session_calculation", "shadow", "Price range, ETF variant",
@@ -398,6 +401,16 @@ OUTPUTS: tuple[Output, ...] = (
         storage=("app/research/findings_data/lab_ledger.json",),
         endpoints=("/api/research/knowledge", "/api/research/evaluation"),
         consumers=(_c(TP_PUBLIC, "display", "Evaluation"),),
+    ),
+    Output(
+        "intraday_studies", "finding", "study", "current", "Intraday studies",
+        "Pre-registered studies and reproductions of intraday trade rules on frozen one-minute snapshots, "
+        "against a matched random-entry benchmark; every run is kept, including failed and unsupported ones.",
+        "study_period", "research_build", "study runs recorded",
+        storage=("app/research/findings_data/intraday", "research/studies/intraday"),
+        method="intraday_foundation/v1", evidence_kind="backtest",
+        notes="Bulk bars and snapshots live on the research machine (docs/research/INTRADAY_FOUNDATION.md). "
+              "Findings never feed application decisions.",
     ),
     Output(
         "fundamental_studies", "finding", "study", "current", "Fundamental and cross-sector studies",

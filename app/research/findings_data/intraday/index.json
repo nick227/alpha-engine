@@ -1,0 +1,46 @@
+[
+  {
+    "kind": "reproduction",
+    "outcome": null,
+    "results": "app/research/findings_data/intraday/dt_setups_2026_12_21_reproduction/ir_20261226_b81bdc4f.json",
+    "run_id": "ir_20261226_b81bdc4f",
+    "snapshot_id": "ib_sip_2025-11-17_2026-12-18_f9c34764dc6d",
+    "spec_sha256": "615db4e602c265996aa4822cfd0f8899107c6b2c7b6b02d548463fe9f231339f",
+    "started_at": "2026-12-26T11:06:32.245984+00:00",
+    "status": "failed",
+    "study_id": "dt_setups_2026_12_21_reproduction"
+  },
+  {
+    "kind": "reproduction",
+    "outcome": "reproduced",
+    "results": "app/research/findings_data/intraday/dt_setups_2026_12_21_reproduction/ir_20261226_f4fbebc7.json",
+    "run_id": "ir_20261226_f4fbebc7",
+    "snapshot_id": "ib_sip_2025-11-17_2026-12-18_f9c34764dc6d",
+    "spec_sha256": "615db4e602c265996aa4822cfd0f8899107c6b2c7b6b02d548463fe9f231339f",
+    "started_at": "2026-12-26T11:07:53.290896+00:00",
+    "status": "completed",
+    "study_id": "dt_setups_2026_12_21_reproduction"
+  },
+  {
+    "kind": "reproduction",
+    "outcome": "reproduced",
+    "results": "app/research/findings_data/intraday/dt_setups_2026_12_21_reproduction/ir_20261226_5da66aae.json",
+    "run_id": "ir_20261226_5da66aae",
+    "snapshot_id": "ib_sip_2025-11-17_2026-12-18_f9c34764dc6d",
+    "spec_sha256": "615db4e602c265996aa4822cfd0f8899107c6b2c7b6b02d548463fe9f231339f",
+    "started_at": "2026-12-26T11:10:34.197680+00:00",
+    "status": "completed",
+    "study_id": "dt_setups_2026_12_21_reproduction"
+  },
+  {
+    "kind": "reproduction",
+    "outcome": "reproduced",
+    "results": "app/research/findings_data/intraday/dt_setups_2026_12_21_reproduction/ir_20261226_59fc3df2.json",
+    "run_id": "ir_20261226_59fc3df2",
+    "snapshot_id": "ib_sip_2025-11-17_2026-12-18_f9c34764dc6d",
+    "spec_sha256": "615db4e602c265996aa4822cfd0f8899107c6b2c7b6b02d548463fe9f231339f",
+    "started_at": "2026-12-26T11:12:50.095506+00:00",
+    "status": "completed",
+    "study_id": "dt_setups_2026_12_21_reproduction"
+  }
+]

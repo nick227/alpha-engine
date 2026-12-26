@@ -1,0 +1,328 @@
+{
+  "code": {
+    "dirty": true,
+    "sha": "98d81a074f4bb8ae4015b86874e2ed47eaf629aa"
+  },
+  "contract": "alpha-engine-intraday-run/v1",
+  "error": null,
+  "finished_at": "2026-12-26T11:14:50.313691+00:00",
+  "holdout_access": true,
+  "kind": "reproduction",
+  "measurements": {
+    "api_requests": 0,
+    "duration_s": 110.42,
+    "peak_rss_mb": 459.0
+  },
+  "outcome": "reproduced",
+  "quality": {
+    "gap": 0,
+    "invalid": 0,
+    "missing": 0,
+    "ok": 2600,
+    "reference_mismatch": 140
+  },
+  "question": "Do the three v1 day-trade setups, replayed on the same tickers and sessions with the same rules and friction, give the per-setup trade counts and average R that the 2026-12-21 study reported?\n",
+  "reproduction": {
+    "overall": "reproduced",
+    "parts": {
+      "orb": {
+        "avg_r_within_tolerance": true,
+        "expected": {
+          "avg_r": -0.01,
+          "n": 1766
+        },
+        "n_within_tolerance": true,
+        "reproduced": {
+          "avg_r": -0.0095,
+          "n": 1766
+        },
+        "status": "reproduced"
+      },
+      "orb_in_play_gap_filter": {
+        "reason": "The gap threshold that defined 'in play' was not recorded.",
+        "status": "not_reproducible"
+      },
+      "pd_reclaim": {
+        "avg_r_within_tolerance": true,
+        "expected": {
+          "avg_r": -0.04,
+          "n": 900
+        },
+        "n_within_tolerance": true,
+        "reproduced": {
+          "avg_r": -0.0427,
+          "n": 900
+        },
+        "status": "reproduced"
+      },
+      "vwap_reclaim": {
+        "avg_r_within_tolerance": true,
+        "expected": {
+          "avg_r": 0.01,
+          "n": 2253
+        },
+        "n_within_tolerance": true,
+        "reproduced": {
+          "avg_r": 0.0142,
+          "n": 2253
+        },
+        "status": "reproduced"
+      },
+      "walk_forward_top3_vs_random_pick": {
+        "reason": "The selection procedure ('publish what worked so far, top 3') was not recorded precisely enough to re-run.",
+        "status": "not_reproducible"
+      }
+    },
+    "tolerance": {
+      "avg_r_absolute": 0.01,
+      "n_relative": 0.02
+    }
+  },
+  "rules": {
+    "friction_per_share": 0.02,
+    "outcome": [
+      "trigger needs a price below the entry first; gap-through fills at the bar's open, stop/goal stay planned",
+      "trigger bar: stop checked, goal not",
+      "bar touching stop and goal counts as stopped",
+      "$0.02/share round-trip friction subtracted",
+      "still open at close \u2212 5 min: sold at that bar's open"
+    ],
+    "reward_r": 2.0,
+    "setup_version": "v1",
+    "verdict": "insufficient_sample  n < 30 or fewer than 15 independent sessions;\n  supported            Holm-adjusted p < 0.05 for (rule \u2212 benchmark) > 0 AND the 95% interval of the rule's own\n                       mean R (after costs) lies above zero;\n  not_supported        otherwise."
+  },
+  "run_id": "ir_20261226_59fc3df2",
+  "snapshot": {
+    "bytes": 29963403,
+    "data_hash": "f9c34764dc6d2c26771a9036ea54edba53994f31fc75d3b6f4bf1700c89b4ff2",
+    "dataset": {
+      "end": "2026-12-18",
+      "feed": "sip",
+      "start": "2025-11-17",
+      "tickers": [
+        "SPY",
+        "QQQ",
+        "IWM",
+        "NVDA",
+        "AMD",
+        "AAPL",
+        "MSFT",
+        "TSLA",
+        "META",
+        "AMZN"
+      ]
+    },
+    "rows": 1454803,
+    "snapshot_id": "ib_sip_2025-11-17_2026-12-18_f9c34764dc6d",
+    "source": {
+      "adjustment": "all",
+      "endpoint": "GET /v2/stocks/{symbol}/bars",
+      "feed": "sip",
+      "fetched_at": [
+        "2026-12-26T10:53:58.179704+00:00",
+        "2026-12-26T11:04:25.973139+00:00"
+      ],
+      "ingestion": "app.jobs.intraday_bars (incremental upsert, never deleted)",
+      "provider": "alpaca",
+      "timeframe": "1Min",
+      "window_et": "08:00-17:00"
+    }
+  },
+  "spec": {
+    "dataset": {
+      "end": "2026-12-18",
+      "feed": "sip",
+      "start": "2025-11-17",
+      "tickers": [
+        "SPY",
+        "QQQ",
+        "IWM",
+        "NVDA",
+        "AMD",
+        "AAPL",
+        "MSFT",
+        "TSLA",
+        "META",
+        "AMZN"
+      ]
+    },
+    "decision_rule": "Reproduced when every expected figure is within tolerance. The benchmark comparison is reported for information; it was not part of the original study and is not used to judge the reproduction.\n",
+    "holdout_access": {
+      "reason": "The original study already read sessions after 2026-05-28. Reproducing it must read the same sessions; this run is ledgered as holdout access and adds no new hypothesis.\n"
+    },
+    "id": "dt_setups_2026_12_21_reproduction",
+    "kind": "reproduction",
+    "method": {
+      "benchmark": {
+        "draws": 20,
+        "kind": "matched_random_entry"
+      },
+      "bootstrap_reps": 5000,
+      "procedure": "setup_replay",
+      "setups": [
+        "orb",
+        "pd_reclaim",
+        "vwap_reclaim"
+      ]
+    },
+    "pre_registered_at": "2026-12-26",
+    "question": "Do the three v1 day-trade setups, replayed on the same tickers and sessions with the same rules and friction, give the per-setup trade counts and average R that the 2026-12-21 study reported?\n",
+    "reproduces": {
+      "also_reported": {
+        "orb_worst_losing_streak": 26
+      },
+      "expected": {
+        "orb": {
+          "avg_r": -0.01,
+          "n": 1766
+        },
+        "pd_reclaim": {
+          "avg_r": -0.04,
+          "n": 900
+        },
+        "vwap_reclaim": {
+          "avg_r": 0.01,
+          "n": 2253
+        }
+      },
+      "not_reproducible": [
+        {
+          "part": "walk_forward_top3_vs_random_pick",
+          "reason": "The selection procedure ('publish what worked so far, top 3') was not recorded precisely enough to re-run."
+        },
+        {
+          "part": "orb_in_play_gap_filter",
+          "reason": "The gap threshold that defined 'in play' was not recorded."
+        }
+      ],
+      "source": "Recorded in the project notes (v2-setup-edge-finding) and in AE_INVENTORY_AND_MORNING_PLAN.md A2. The original script, bar snapshot and per-trade rows lived in a session scratchpad and were lost. The bars are reconstructed by re-fetching the same Alpaca SIP history (adjustment=all); the replay is app.daytrade.evaluate.replay_ticker, the code the study used (setup rules unchanged since dayplan/v1, PR #132).\n",
+      "study_date": "2026-12-21",
+      "tolerance": {
+        "avg_r_absolute": 0.01,
+        "n_relative": 0.02
+      }
+    },
+    "title": "Reproduction of the 2026-12-21 day-trade setup study"
+  },
+  "spec_changed_since_first_run": false,
+  "spec_sha256": "615db4e602c265996aa4822cfd0f8899107c6b2c7b6b02d548463fe9f231339f",
+  "started_at": "2026-12-26T11:12:50.095506+00:00",
+  "status": "completed",
+  "study_id": "dt_setups_2026_12_21_reproduction",
+  "summaries": {
+    "orb": {
+      "avg_r": -0.0095,
+      "avg_r_ci95": [
+        -0.0935,
+        0.0771
+      ],
+      "baseline": 0.3333,
+      "baseline_kind": "breakeven_for_2R_goal",
+      "benchmark": {
+        "avg_difference": -0.1208,
+        "avg_r": 0.1113,
+        "difference_ci95": [
+          -0.1796,
+          -0.0622
+        ],
+        "kind": "matched_random_entry",
+        "matched": 1766,
+        "p_two_sided": 0.0004
+      },
+      "evidence_kind": "backtest",
+      "friction_per_share": 0.02,
+      "goal_rate": 0.1937,
+      "hit_rate": 0.406,
+      "hit_rate_lower95": 0.3833,
+      "independent_sessions": 274,
+      "minimum_detectable_difference": 0.0839,
+      "n": 1766,
+      "p_holm": 0.0012,
+      "sessions_seen": 274,
+      "stock_days": 2740,
+      "total_r": -16.73,
+      "trigger_rate": 0.6445,
+      "validated": false,
+      "verdict": "not_supported",
+      "worst_streak": 26
+    },
+    "pd_reclaim": {
+      "avg_r": -0.0427,
+      "avg_r_ci95": [
+        -0.1447,
+        0.0587
+      ],
+      "baseline": 0.3333,
+      "baseline_kind": "breakeven_for_2R_goal",
+      "benchmark": {
+        "avg_difference": -0.1194,
+        "avg_r": 0.0767,
+        "difference_ci95": [
+          -0.2063,
+          -0.0293
+        ],
+        "kind": "matched_random_entry",
+        "matched": 900,
+        "p_two_sided": 0.0088
+      },
+      "evidence_kind": "backtest",
+      "friction_per_share": 0.02,
+      "goal_rate": 0.28,
+      "hit_rate": 0.4456,
+      "hit_rate_lower95": 0.4134,
+      "independent_sessions": 242,
+      "minimum_detectable_difference": 0.1264,
+      "n": 900,
+      "p_holm": 0.0176,
+      "sessions_seen": 274,
+      "stock_days": 2740,
+      "total_r": -38.47,
+      "trigger_rate": 0.3285,
+      "validated": false,
+      "verdict": "not_supported",
+      "worst_streak": 12
+    },
+    "vwap_reclaim": {
+      "avg_r": 0.0142,
+      "avg_r_ci95": [
+        -0.0707,
+        0.0968
+      ],
+      "baseline": 0.3333,
+      "baseline_kind": "breakeven_for_2R_goal",
+      "benchmark": {
+        "avg_difference": 0.0591,
+        "avg_r": -0.045,
+        "difference_ci95": [
+          -0.0023,
+          0.1194
+        ],
+        "kind": "matched_random_entry",
+        "matched": 2253,
+        "p_two_sided": 0.0604
+      },
+      "evidence_kind": "backtest",
+      "friction_per_share": 0.02,
+      "goal_rate": 0.2046,
+      "hit_rate": 0.4088,
+      "hit_rate_lower95": 0.3887,
+      "independent_sessions": 264,
+      "minimum_detectable_difference": 0.0869,
+      "n": 2253,
+      "p_holm": 0.0604,
+      "sessions_seen": 274,
+      "stock_days": 2740,
+      "total_r": 31.89,
+      "trigger_rate": 0.8223,
+      "validated": false,
+      "verdict": "not_supported",
+      "worst_streak": 23
+    }
+  },
+  "title": "Reproduction of the 2026-12-21 day-trade setup study",
+  "trade_rows": {
+    "path": "/home/administrator/alpha-research/warehouse/intraday/runs/ir_20261226_59fc3df2.parquet",
+    "rows": 8220,
+    "sha256": "144dabfeb87b69e7a7e477b094dc8bebcd2584812ba65f9026733bbd1b79dee6"
+  }
+}
