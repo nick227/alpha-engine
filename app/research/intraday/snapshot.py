@@ -135,19 +135,23 @@ def manifest(snapshot_id: str) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def load_ticker(snapshot_id: str, ticker: str, *, verify: bool = True, m: dict | None = None) -> pd.DataFrame:
+    """One ticker's bars. With verify, the file checksum and the data hash must match the manifest."""
+    m = m or manifest(snapshot_id)
+    f = m["files"][ticker]
+    p = paths.snapshots() / snapshot_id / f["file"]
+    if verify and _sha256(p) != f["sha256"]:
+        raise SnapshotError(f"{snapshot_id}/{f['file']} checksum mismatch")
+    df = pd.read_parquet(p)
+    if verify and _data_hash(df) != m["tickers"][ticker]["data_hash"]:
+        raise SnapshotError(f"{snapshot_id}/{ticker} data hash mismatch")
+    return df
+
+
 def load(snapshot_id: str, *, verify: bool = True) -> dict[str, pd.DataFrame]:
-    """Ticker -> bars DataFrame. With verify, every file's checksum and data hash must match the manifest."""
+    """Ticker -> bars DataFrame for every ticker (small snapshots; studies load one ticker at a time)."""
     m = manifest(snapshot_id)
-    out = {}
-    for t, f in m["files"].items():
-        p = paths.snapshots() / snapshot_id / f["file"]
-        if verify and _sha256(p) != f["sha256"]:
-            raise SnapshotError(f"{snapshot_id}/{f['file']} checksum mismatch")
-        df = pd.read_parquet(p)
-        if verify and _data_hash(df) != m["tickers"][t]["data_hash"]:
-            raise SnapshotError(f"{snapshot_id}/{t} data hash mismatch")
-        out[t] = df
-    return out
+    return {t: load_ticker(snapshot_id, t, verify=verify, m=m) for t in m["files"]}
 
 
 def to_sqlite(frames: dict[str, pd.DataFrame], feed: str = "sip") -> sqlite3.Connection:

@@ -82,9 +82,11 @@ def _ci(dist: np.ndarray) -> list[float]:
 
 
 def _p_two_sided(dist: np.ndarray) -> float:
-    """Bootstrap p-value for mean = 0 (share of the distribution on the far side of zero, doubled)."""
-    lo = float(np.mean(dist <= 0))
-    hi = float(np.mean(dist >= 0))
+    """Bootstrap p-value for mean = 0: the share of draws on the far side of zero, doubled, as (k + 1) / (n + 1) so
+    it is never reported as exactly 0 (its resolution is limited by the number of draws)."""
+    n = len(dist)
+    lo = (int(np.sum(dist <= 0)) + 1) / (n + 1)
+    hi = (int(np.sum(dist >= 0)) + 1) / (n + 1)
     return min(1.0, 2 * min(lo, hi))
 
 

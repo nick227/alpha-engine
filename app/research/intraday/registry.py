@@ -52,7 +52,16 @@ def load_spec(study_id: str) -> tuple[dict, str]:
     if not p.exists():
         raise SpecError(f"no spec {p}")
     raw = p.read_bytes()
-    return yaml.safe_load(raw), hashlib.sha256(raw).hexdigest()
+    return _iso_dates(yaml.safe_load(raw)), hashlib.sha256(raw).hexdigest()
+
+
+def _iso_dates(v: Any) -> Any:
+    """YAML reads 2025-11-17 as a date; studies compare ISO strings, so dates become strings everywhere."""
+    if isinstance(v, dict):
+        return {k: _iso_dates(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_iso_dates(x) for x in v]
+    return v.isoformat() if isinstance(v, (date, datetime)) else v
 
 
 def validate(spec: dict, study_id: str) -> None:
@@ -134,9 +143,9 @@ def run(study_id: str, *, db_path: str | Path | None = None, alpha_db: str | Non
         else:
             m = snapshot.freeze(db_path or paths.bars_db(), ds["tickers"], str(ds["start"]), str(ds["end"]),
                                 feed=ds.get("feed", "sip"), daily=daily)
-        frames = snapshot.load(m["snapshot_id"])
-        conn = snapshot.to_sqlite(frames, ds.get("feed", "sip"))
-        result = studies.PROCEDURES[spec["method"]["procedure"]](spec, conn)
+        sid, feed = m["snapshot_id"], ds.get("feed", "sip")
+        result = studies.PROCEDURES[spec["method"]["procedure"]](
+            spec, lambda t: snapshot.to_sqlite({t: snapshot.load_ticker(sid, t, m=m)}, feed))
         status = "completed"
     except Exception as exc:  # recorded, never silent
         error = f"{type(exc).__name__}: {exc}"

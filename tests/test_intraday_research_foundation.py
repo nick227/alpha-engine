@@ -69,7 +69,7 @@ def test_quality_flags_gaps_invalid_bars_and_missing_sessions(tmp_path):
 def test_quality_checks_containment_in_the_daily_bar():
     bars = [{"ts": "2026-12-18T15:00:00+00:00", "open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 1}]
     assert quality.session_quality(bars, "2026-12-18", daily=(100.0, 98))["contained_in_daily"] is False
-    assert quality.session_quality(bars, "2026-12-18", daily=(100.0, 98))["status"] == "invalid"
+    assert quality.session_quality(bars, "2026-12-18", daily=(100.0, 98))["status"] == "reference_mismatch"
     assert quality.session_quality(bars, "2026-12-18", daily=(100.5, 98))["contained_in_daily"] is True  # within 0.5%
     assert quality.session_quality([], "2026-12-18")["status"] == "missing"
     assert quality.session_quality([], "2026-12-19")["status"] == "not_a_session"
@@ -126,6 +126,11 @@ def test_cluster_bootstrap_resamples_sessions_not_trades():
     sess = ["a"] * 50 + ["b"] * 50  # two sessions: the interval must be wide, not the pooled ±0.2
     dist = EV.cluster_bootstrap(vals, sess, reps=2000, seed=3)
     assert dist.min() == -1.0 and dist.max() == 1.0
+
+
+def test_bootstrap_p_value_is_never_exactly_zero():
+    p = EV._p_two_sided(np.full(5000, 0.3))
+    assert p == pytest.approx(2 / 5001)
 
 
 def _summary(n, sessions, avg_ci, diff, p):
@@ -188,6 +193,12 @@ def test_every_run_is_recorded_even_a_refused_or_failed_one(tmp_path, monkeypatc
     assert [r["status"] for r in index] == ["refused", "failed"]
     with sqlite3.connect(paths.ledger_db()) as c:
         assert c.execute("SELECT COUNT(*) FROM intraday_runs").fetchone()[0] == 2
+
+
+def test_specs_with_unquoted_yaml_dates_load_as_iso_strings():
+    (paths.SPECS / "d.yaml").write_text("id: d\npre_registered_at: 2026-12-26\ndataset: {start: 2025-11-17, end: 2026-12-18}\n")
+    spec, _ = registry.load_spec("d")
+    assert spec["pre_registered_at"] == "2026-12-26" and spec["dataset"] == {"start": "2025-11-17", "end": "2026-12-18"}
 
 
 def test_completed_run_records_snapshot_code_rows_and_verdicts(tmp_path, monkeypatch):

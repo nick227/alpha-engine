@@ -10,32 +10,39 @@ from app.market_data import intraday_bars as store
 from app.research.intraday import evaluator as EV
 
 
-def setup_replay(spec: dict, conn: sqlite3.Connection) -> dict[str, Any]:
+def setup_replay(spec: dict, bars_for: Callable[[str], sqlite3.Connection]) -> dict[str, Any]:
     """Replays the day-trade setups chronologically (app.daytrade.evaluate.replay_ticker, unchanged), then
-    evaluates each setup against the matched random-entry benchmark."""
+    evaluates each setup against the matched random-entry benchmark. `bars_for(ticker)` returns an intraday_bars
+    connection holding that ticker's frozen bars; one ticker is in memory at a time."""
     ds, method = spec["dataset"], spec["method"]
+    feed = ds.get("feed", "sip")
     setups = tuple(method["setups"])
     reps = int(method.get("bootstrap_reps", 5000))
     bench_cfg = method.get("benchmark") or {}
+    draws = int(bench_cfg.get("draws", 20))
+    use_bench = bench_cfg.get("kind") == "matched_random_entry"
     rows: list[dict] = []
+    benchmark: dict[tuple, float] | None = {} if use_bench else None
     for t in ds["tickers"]:
-        rows += [r for r in daytrade_eval.replay_ticker(conn, t, feed=ds.get("feed", "sip"), setups=setups, until=ds["end"])
-                 if r["session"] >= ds["start"]]
-    benchmark = None
-    if bench_cfg.get("kind") == "matched_random_entry":
-        draws = int(bench_cfg.get("draws", 20))
-        benchmark, cache = {}, {}
-        for r in rows:
-            if r["result"] not in EV.RESOLVED:
-                continue
-            key = (r["ticker"], r["session"])
-            if key not in cache:
-                clock = daytrade_eval.clock_for(r["session"])
-                cache[key] = (S.regular(store.read_session(conn, r["ticker"], r["session"], ds.get("feed", "sip")), clock), clock)
-            rth, clock = cache[key]
-            benchmark[(r["ticker"], r["session"], r["setup"])] = EV.random_entry_r(
-                rth, clock, r["setup"], r["entry"] - r["stop"], draws=draws,
-                seed=EV._seed(spec["id"], r["ticker"], r["session"], r["setup"]))
+        conn = bars_for(t)
+        try:
+            mine = [r for r in daytrade_eval.replay_ticker(conn, t, feed=feed, setups=setups, until=ds["end"])
+                    if r["session"] >= ds["start"]]
+            if use_bench:
+                cache = {}
+                for r in mine:
+                    if r["result"] not in EV.RESOLVED:
+                        continue
+                    if r["session"] not in cache:
+                        clock = daytrade_eval.clock_for(r["session"])
+                        cache[r["session"]] = (S.regular(store.read_session(conn, t, r["session"], feed), clock), clock)
+                    rth, clock = cache[r["session"]]
+                    benchmark[(t, r["session"], r["setup"])] = EV.random_entry_r(
+                        rth, clock, r["setup"], r["entry"] - r["stop"], draws=draws,
+                        seed=EV._seed(spec["id"], t, r["session"], r["setup"]))
+        finally:
+            conn.close()
+        rows += mine
     summaries = {s: EV.summarize([r for r in rows if r["setup"] == s], benchmark=benchmark, reps=reps,
                                  seed=EV._seed(spec["id"], s)) for s in setups}
     EV.verdicts(summaries)
@@ -66,4 +73,4 @@ def compare_reproduction(spec: dict, summaries: dict[str, dict]) -> dict[str, An
     return {"overall": overall, "parts": parts, "tolerance": tol}
 
 
-PROCEDURES: dict[str, Callable[[dict, sqlite3.Connection], dict]] = {"setup_replay": setup_replay}
+PROCEDURES: dict[str, Callable[..., dict]] = {"setup_replay": setup_replay}

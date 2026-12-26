@@ -1,0 +1,145 @@
+{
+  "code": {
+    "dirty": true,
+    "sha": "98d81a074f4bb8ae4015b86874e2ed47eaf629aa"
+  },
+  "contract": "alpha-engine-intraday-run/v1",
+  "error": "TypeError: '>' not supported between instances of 'str' and 'datetime.date'\nTraceback (most recent call last):\n  File \"/home/administrator/web/alpha-trading-platform/alpha-engine/app/research/intraday/registry.py\", line 139, in run\n    result = studies.PROCEDURES[spec[\"method\"][\"procedure\"]](spec, conn)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/administrator/web/alpha-trading-platform/alpha-engine/app/research/intraday/studies.py\", line 22, in setup_replay\n    rows += [r for r in daytrade_eval.replay_ticker(conn, t, feed=ds.get(\"feed\", \"sip\"), setups=setups, until=ds[\"end\"])\n                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/administrator/web/alpha-trading-platform/alpha-engine/app/daytrade/evaluate.py\", line 45, in replay_ticker\n    if until and session > until:\n                 ^^^^^^^^^^^^^^^\nTypeError: '>' not supported between instances of 'str' and 'datetime.date'\n",
+  "finished_at": "2026-12-26T11:07:24.811105+00:00",
+  "holdout_access": true,
+  "kind": "reproduction",
+  "measurements": {
+    "api_requests": 0,
+    "duration_s": 47.86,
+    "peak_rss_mb": 983.6
+  },
+  "outcome": null,
+  "quality": {
+    "gap": 0,
+    "invalid": 0,
+    "missing": 0,
+    "ok": 2600,
+    "reference_mismatch": 140
+  },
+  "question": "Do the three v1 day-trade setups, replayed on the same tickers and sessions with the same rules and friction, give the per-setup trade counts and average R that the 2026-12-21 study reported?\n",
+  "run_id": "ir_20261226_b81bdc4f",
+  "snapshot": {
+    "bytes": 29963403,
+    "data_hash": "f9c34764dc6d2c26771a9036ea54edba53994f31fc75d3b6f4bf1700c89b4ff2",
+    "dataset": {
+      "end": "2026-12-18",
+      "feed": "sip",
+      "start": "2025-11-17",
+      "tickers": [
+        "SPY",
+        "QQQ",
+        "IWM",
+        "NVDA",
+        "AMD",
+        "AAPL",
+        "MSFT",
+        "TSLA",
+        "META",
+        "AMZN"
+      ]
+    },
+    "rows": 1454803,
+    "snapshot_id": "ib_sip_2025-11-17_2026-12-18_f9c34764dc6d",
+    "source": {
+      "adjustment": "all",
+      "endpoint": "GET /v2/stocks/{symbol}/bars",
+      "feed": "sip",
+      "fetched_at": [
+        "2026-12-26T10:53:58.179704+00:00",
+        "2026-12-26T11:04:25.973139+00:00"
+      ],
+      "ingestion": "app.jobs.intraday_bars (incremental upsert, never deleted)",
+      "provider": "alpaca",
+      "timeframe": "1Min",
+      "window_et": "08:00-17:00"
+    }
+  },
+  "spec": {
+    "dataset": {
+      "end": "2026-12-18",
+      "feed": "sip",
+      "start": "2025-11-17",
+      "tickers": [
+        "SPY",
+        "QQQ",
+        "IWM",
+        "NVDA",
+        "AMD",
+        "AAPL",
+        "MSFT",
+        "TSLA",
+        "META",
+        "AMZN"
+      ]
+    },
+    "decision_rule": "Reproduced when every expected figure is within tolerance. The benchmark comparison is reported for information; it was not part of the original study and is not used to judge the reproduction.\n",
+    "holdout_access": {
+      "reason": "The original study already read sessions after 2026-05-28. Reproducing it must read the same sessions; this run is ledgered as holdout access and adds no new hypothesis.\n"
+    },
+    "id": "dt_setups_2026_12_21_reproduction",
+    "kind": "reproduction",
+    "method": {
+      "benchmark": {
+        "draws": 20,
+        "kind": "matched_random_entry"
+      },
+      "bootstrap_reps": 5000,
+      "procedure": "setup_replay",
+      "setups": [
+        "orb",
+        "pd_reclaim",
+        "vwap_reclaim"
+      ]
+    },
+    "pre_registered_at": "2026-12-26",
+    "question": "Do the three v1 day-trade setups, replayed on the same tickers and sessions with the same rules and friction, give the per-setup trade counts and average R that the 2026-12-21 study reported?\n",
+    "reproduces": {
+      "also_reported": {
+        "orb_worst_losing_streak": 26
+      },
+      "expected": {
+        "orb": {
+          "avg_r": -0.01,
+          "n": 1766
+        },
+        "pd_reclaim": {
+          "avg_r": -0.04,
+          "n": 900
+        },
+        "vwap_reclaim": {
+          "avg_r": 0.01,
+          "n": 2253
+        }
+      },
+      "not_reproducible": [
+        {
+          "part": "walk_forward_top3_vs_random_pick",
+          "reason": "The selection procedure ('publish what worked so far, top 3') was not recorded precisely enough to re-run."
+        },
+        {
+          "part": "orb_in_play_gap_filter",
+          "reason": "The gap threshold that defined 'in play' was not recorded."
+        }
+      ],
+      "source": "Recorded in the project notes (v2-setup-edge-finding) and in AE_INVENTORY_AND_MORNING_PLAN.md A2. The original script, bar snapshot and per-trade rows lived in a session scratchpad and were lost. The bars are reconstructed by re-fetching the same Alpaca SIP history (adjustment=all); the replay is app.daytrade.evaluate.replay_ticker, the code the study used (setup rules unchanged since dayplan/v1, PR #132).\n",
+      "study_date": "2026-12-21",
+      "tolerance": {
+        "avg_r_absolute": 0.01,
+        "n_relative": 0.02
+      }
+    },
+    "title": "Reproduction of the 2026-12-21 day-trade setup study"
+  },
+  "spec_changed_since_first_run": false,
+  "spec_sha256": "615db4e602c265996aa4822cfd0f8899107c6b2c7b6b02d548463fe9f231339f",
+  "started_at": "2026-12-26T11:06:32.245984+00:00",
+  "status": "failed",
+  "study_id": "dt_setups_2026_12_21_reproduction",
+  "title": "Reproduction of the 2026-12-21 day-trade setup study",
+  "trade_rows": null
+}

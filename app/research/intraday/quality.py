@@ -3,9 +3,11 @@
 A session is
   ok       every OHLC bar is internally consistent and >= MIN_COVERAGE of scheduled regular minutes have a bar;
   gap      consistent, but minutes are missing (thin trading or a feed gap);
-  invalid  at least one bar breaks OHLC consistency or has a non-positive price;
+  invalid  at least one bar breaks OHLC consistency, has a non-positive price, or is duplicated / out of order;
+  reference_mismatch  the bars are consistent but the session's 1-minute high or low lies outside the stored daily
+           bar (± tolerance): the two sources disagree (often a different dividend-adjustment basis in the daily
+           store), so neither is silently trusted;
   missing  a scheduled session with no bars at all.
-When a daily bar is available, the session's 1-minute high and low must lie inside it (± tolerance).
 """
 from __future__ import annotations
 
@@ -46,8 +48,10 @@ def session_quality(bars: list[dict], session: str, *, daily: tuple[float, float
         contained = hi <= daily[0] * (1 + DAILY_TOLERANCE) and lo >= daily[1] * (1 - DAILY_TOLERANCE)
     if not bars:
         status = "missing"
-    elif bad or duplicates or out_of_order or contained is False:
+    elif bad or duplicates or out_of_order:
         status = "invalid"
+    elif contained is False:
+        status = "reference_mismatch"
     elif coverage < MIN_COVERAGE:
         status = "gap"
     else:
@@ -64,7 +68,7 @@ def report(conn: sqlite3.Connection, tickers: Iterable[str], start: str, end: st
     per_ticker: dict[str, dict] = {}
     problems: list[dict] = []
     for t in tickers:
-        counts = {"ok": 0, "gap": 0, "invalid": 0, "missing": 0}
+        counts = {"ok": 0, "gap": 0, "invalid": 0, "reference_mismatch": 0, "missing": 0}
         coverage_sum = 0.0
         for d in days:
             q = session_quality(store.read_session(conn, t, d, feed), d, daily=daily(t, d) if daily else None)
@@ -73,8 +77,8 @@ def report(conn: sqlite3.Connection, tickers: Iterable[str], start: str, end: st
             if q["status"] != "ok":
                 problems.append({"ticker": t, **q})
         per_ticker[t] = {**counts, "mean_coverage": round(coverage_sum / len(days), 4) if days else None}
-    problems.sort(key=lambda q: ({"invalid": 0, "missing": 1, "gap": 2}.get(q["status"], 3), q.get("coverage", 0)))
-    totals = {k: sum(v[k] for v in per_ticker.values()) for k in ("ok", "gap", "invalid", "missing")}
+    problems.sort(key=lambda q: ({"invalid": 0, "missing": 1, "reference_mismatch": 2, "gap": 3}.get(q["status"], 4), q.get("coverage", 0)))
+    totals = {k: sum(v[k] for v in per_ticker.values()) for k in ("ok", "gap", "invalid", "reference_mismatch", "missing")}
     return {"start": start, "end": end, "feed": feed, "sessions": len(days), "tickers": list(per_ticker),
             "totals": totals, "per_ticker": per_ticker, "worst": problems[:worst],
             "rules": {"min_coverage": MIN_COVERAGE, "daily_tolerance": DAILY_TOLERANCE}}
