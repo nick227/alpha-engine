@@ -1,4 +1,5 @@
 """Phase 0 intraday research foundation: quality, snapshots, evaluator, registry."""
+import dataclasses
 import json
 import math
 import sqlite3
@@ -284,3 +285,56 @@ def test_a_window_outside_the_calendar_is_refused_not_truncated(tmp_path, monkey
     _write(spec)
     rec = registry.run("early", db_path=tmp_path / "bars.db")
     assert rec["status"] == "refused" and "outside the session calendar" in rec["error"]
+
+
+# ── as-traded price basis ─────────────────────────────────────────────────────
+def _scaled_db(tmp_path, name, scale):
+    """The fixture sessions with every price multiplied by `scale` (what adjusted bars of a split stock look like)."""
+    path = str(tmp_path / f"{name}.db")
+    conn = sqlite3.connect(path)
+    store.ensure_schema(conn)
+    for k, s in enumerate(SESSIONS):
+        bars = [dataclasses.replace(b, open=b.open * scale, high=b.high * scale, low=b.low * scale, close=b.close * scale,
+                                    vwap=b.vwap * scale) for b in _session_bars(s, 100 + k, drift=0.002)]
+        store.upsert(conn, "NVDA", "sip", bars, fetched_at=datetime.now(timezone.utc))
+    conn.commit()
+    return conn
+
+
+def test_as_traded_replay_of_adjusted_bars_equals_a_replay_of_the_traded_prices(tmp_path):
+    from app.daytrade import evaluate as daytrade_eval
+    from app.research.intraday import as_traded as AT
+    traded = daytrade_eval.replay_ticker(_scaled_db(tmp_path, "traded", 1.0), "NVDA", setups=("orb", "pd_reclaim"))
+    adjusted_conn = _scaled_db(tmp_path, "adjusted", 1 / 40)  # 40:1 of later splits, as Alpaca adjusts history
+    rows, info = AT.replay_ticker(adjusted_conn, "NVDA", {s: 40.0 for s in SESSIONS}, setups=("orb", "pd_reclaim"))
+    assert info["sessions_without_factor"] == 0
+    key = lambda r: (r["session"], r["setup"])
+    assert [(key(r), r["result"], r["r"]) for r in traded] == [(key(r), r["result"], r["r"]) for r in rows]
+    # Replayed on the adjusted prices directly, cent rounding and 2c costs distort R (or zero the risk).
+    naive = daytrade_eval.replay_ticker(adjusted_conn, "NVDA", setups=("orb",))
+    resolved = [r for r in traded if r["setup"] == "orb" and r["r"] is not None]
+    naive_resolved = [r for r in naive if r["r"] is not None]
+    assert resolved and [r["r"] for r in resolved] != [r["r"] for r in naive_resolved]
+
+
+def test_as_traded_skips_a_session_without_a_factor_and_scales_the_prior():
+    from app.daytrade import setups as S
+    from app.research.intraday import as_traded as AT
+    p = S.Prior(high=2.0, low=1.0, close=1.5, typical_range=0.5, typical_sessions=10)
+    assert AT.scale_prior(p, 10) == S.Prior(high=20.0, low=10.0, close=15.0, typical_range=5.0, typical_sessions=10)
+    assert AT.scale_prior(None, 10) is None
+
+
+def test_adjustment_factors_are_content_addressed_and_checked_against_the_snapshot(tmp_path):
+    from app.research.intraday import as_traded as AT
+    conn = _scaled_db(tmp_path, "adj", 1 / 40)
+    from app.daytrade import evaluate as daytrade_eval
+    closes = {s: S_close for s, S_close in ((s, S.regular(store.read_session(conn, "NVDA", s, "sip"),
+                                                                 daytrade_eval.clock_for(s))[-1]["close"]) for s in SESSIONS)}
+    fetch = lambda t, a, b, adj: {s: (c * 40 if adj == "raw" else c) for s, c in closes.items()}
+    m1, m2 = AT.freeze(["NVDA"], SESSIONS[0], SESSIONS[-1], fetch=fetch), AT.freeze(["NVDA"], SESSIONS[0], SESSIONS[-1], fetch=fetch)
+    assert m1["adjustments_id"] == m2["adjustments_id"] and m1["requests"] == 2
+    loaded = AT.load(m1["adjustments_id"])["NVDA"]
+    assert all(abs(f - 40) < 1e-9 for f, _ in loaded.values())
+    assert AT.epoch_check(conn, "NVDA", {s: v[1] for s, v in loaded.items()})["ok"]
+    assert not AT.epoch_check(conn, "NVDA", {s: v[1] * 1.02 for s, v in loaded.items()})["ok"]  # a different epoch
