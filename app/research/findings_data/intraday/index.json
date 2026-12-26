@@ -53,5 +53,22 @@
     "started_at": "2026-12-26T11:49:02.750676+00:00",
     "status": "completed",
     "study_id": "dt_setups_2026_12_21_reproduction"
+  },
+  {
+    "annotations": [
+      {
+        "at": "2026-12-26T13:50:32+00:00",
+        "note": "Truncated: the session calendar in force (xnys_2020_2028_v1) started on 2020-01-02, so every 2016-2019 session was silently skipped. The results cover 2020-01-02..2025-11-14 only, not the pre-registered window. Defect fixed the same day (research calendar extension; out-of-calendar windows now refused); the unchanged spec was re-run in full."
+      }
+    ],
+    "kind": "experiment",
+    "outcome": "orb:not_supported,pd_reclaim:not_supported,vwap_reclaim:not_supported",
+    "results": "app/research/findings_data/intraday/dt_setups_vs_random_entry_2016_2025/ir_20261226_e70cbc77.json",
+    "run_id": "ir_20261226_e70cbc77",
+    "snapshot_id": "ib_sip_2016-01-04_2025-11-14_691618943ca7",
+    "spec_sha256": "1382af272230d9748f36f229372cacd5c02fe613cece23392f3922ebdeac9e72",
+    "started_at": "2026-12-26T12:30:11.361713+00:00",
+    "status": "completed",
+    "study_id": "dt_setups_vs_random_entry_2016_2025"
   }
 ]

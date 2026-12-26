@@ -256,3 +256,31 @@ def test_every_committed_intraday_result_has_a_registered_spec_and_index_entry()
         assert (p.parent.name, p.stem) in indexed, f"{p} is not in index.json"
         assert doc.get("spec_sha256") and doc.get("code", {}).get("sha"), f"{p} lacks provenance"
     assert len(files) == len(index), "index.json lists runs with no results file"
+
+
+def test_research_calendar_extends_before_the_contract_and_restores_it():
+    from app.market_data import intraday_bars as store
+    from app.research.intraday import calendar as rc
+    base = dict(store.sessions())
+    assert "2018-12-24" not in base
+    with rc.research_calendar() as info:
+        assert store.sessions()["2018-12-24"][1].endswith("18:00:00.000Z")  # early close
+        assert "2018-12-05" not in store.sessions()  # national day of mourning
+        assert info["first_session"] == "2016-01-04"
+        assert rc.covered("2016-01-04", "2025-11-14", store.sessions())
+    assert store.sessions() == base
+
+
+def test_research_calendar_file_declares_its_verification():
+    import json as _json
+    from app.research.intraday import calendar as rc
+    doc = _json.loads(rc.PATH.read_text())
+    assert doc["verified_against"]["exact_match"] is True and len(doc["sessions"]) == 1006
+
+
+def test_a_window_outside_the_calendar_is_refused_not_truncated(tmp_path, monkeypatch):
+    spec = _spec(id="early")
+    spec["dataset"]["start"], spec["dataset"]["end"] = "2012-01-03", "2012-02-01"
+    _write(spec)
+    rec = registry.run("early", db_path=tmp_path / "bars.db")
+    assert rec["status"] == "refused" and "outside the session calendar" in rec["error"]

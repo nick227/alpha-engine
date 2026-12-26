@@ -1,0 +1,255 @@
+{
+  "annotations": [
+    {
+      "at": "2026-12-26T13:50:32+00:00",
+      "note": "Truncated: the session calendar in force (xnys_2020_2028_v1) started on 2020-01-02, so every 2016-2019 session was silently skipped. The results cover 2020-01-02..2025-11-14 only, not the pre-registered window. Defect fixed the same day (research calendar extension; out-of-calendar windows now refused); the unchanged spec was re-run in full."
+    }
+  ],
+  "code": {
+    "dirty": false,
+    "sha": "0252d7c071919980f192929a0ea8e69a78eeb221"
+  },
+  "contract": "alpha-engine-intraday-run/v1",
+  "error": null,
+  "finished_at": "2026-12-26T13:47:25.545873+00:00",
+  "holdout_access": false,
+  "kind": "experiment",
+  "measurements": {
+    "api_requests": 0,
+    "duration_s": 4290.3,
+    "peak_rss_mb": 2421.5
+  },
+  "outcome": "orb:not_supported,pd_reclaim:not_supported,vwap_reclaim:not_supported",
+  "quality": {
+    "gap": 66,
+    "invalid": 0,
+    "missing": 0,
+    "ok": 14704,
+    "reference_mismatch": 0
+  },
+  "question": "On ten years of sessions never used to design or evaluate them, does any v1 setup beat entering at a random minute of the same window with the same risk, goal, close-out and costs, and is its own average R positive after costs?\n",
+  "rules": {
+    "friction_per_share": 0.02,
+    "outcome": [
+      "trigger needs a price below the entry first; gap-through fills at the bar's open, stop/goal stay planned",
+      "trigger bar: stop checked, goal not",
+      "bar touching stop and goal counts as stopped",
+      "$0.02/share round-trip friction subtracted",
+      "still open at close \u2212 5 min: sold at that bar's open"
+    ],
+    "reward_r": 2.0,
+    "setup_version": "v1",
+    "verdict": "insufficient_sample  n < 30 or fewer than 15 independent sessions;\n  supported            Holm-adjusted p < 0.05 for (rule \u2212 benchmark) > 0 AND the 95% interval of the rule's own\n                       mean R (after costs) lies above zero;\n  not_supported        otherwise."
+  },
+  "run_id": "ir_20261226_e70cbc77",
+  "snapshot": {
+    "bytes": 201362709,
+    "data_hash": "691618943ca7c605895d0951b06a303be6434466bca6465a4887b2b4346589ae",
+    "dataset": {
+      "end": "2025-11-14",
+      "feed": "sip",
+      "start": "2016-01-04",
+      "tickers": [
+        "SPY",
+        "QQQ",
+        "IWM",
+        "NVDA",
+        "AMD",
+        "AAPL",
+        "MSFT",
+        "TSLA",
+        "META",
+        "AMZN"
+      ]
+    },
+    "rows": 12454591,
+    "snapshot_id": "ib_sip_2016-01-04_2025-11-14_691618943ca7",
+    "source": {
+      "adjustment": "all",
+      "endpoint": "GET /v2/stocks/{symbol}/bars",
+      "feed": "sip",
+      "fetched_at": [
+        "2026-12-26T10:38:07.908665+00:00",
+        "2026-12-26T12:16:24.216125+00:00"
+      ],
+      "ingestion": "app.jobs.intraday_bars (incremental upsert, never deleted)",
+      "provider": "alpaca",
+      "timeframe": "1Min",
+      "window_et": "08:00-17:00"
+    }
+  },
+  "spec": {
+    "dataset": {
+      "end": "2025-11-14",
+      "feed": "sip",
+      "start": "2016-01-04",
+      "tickers": [
+        "SPY",
+        "QQQ",
+        "IWM",
+        "NVDA",
+        "AMD",
+        "AAPL",
+        "MSFT",
+        "TSLA",
+        "META",
+        "AMZN"
+      ]
+    },
+    "decision_rule": "The evaluator's fixed rule (app/research/intraday/evaluator.py): insufficient_sample if n < 30 or fewer than 15 independent sessions; supported only if the Holm-adjusted bootstrap p < 0.05 for a positive difference against matched random entry AND the 95% session-block interval of the setup's own mean R is above zero; otherwise not_supported. A supported backtest is still not validated: that needs a forward record (OUTPUTS.md \u00a75).\n",
+    "family": [
+      "orb",
+      "pd_reclaim",
+      "vwap_reclaim"
+    ],
+    "hypotheses": [
+      "orb: mean R \u2212 matched random-entry mean R > 0, and mean R > 0 after costs",
+      "pd_reclaim: same",
+      "vwap_reclaim: same"
+    ],
+    "id": "dt_setups_vs_random_entry_2016_2025",
+    "kind": "experiment",
+    "known_limitations": [
+      "Survivorship: the ten tickers were chosen in 2026; they are large, liquid survivors.",
+      "Costs: 2 cents a share round trip, flat; real slippage varies with volatility and size.",
+      "Bars are 1-minute; the order of high and low inside a minute is unknown (the replay assumes the worst case)."
+    ],
+    "method": {
+      "benchmark": {
+        "draws": 20,
+        "kind": "matched_random_entry"
+      },
+      "bootstrap_reps": 5000,
+      "procedure": "setup_replay",
+      "setups": [
+        "orb",
+        "pd_reclaim",
+        "vwap_reclaim"
+      ]
+    },
+    "pre_registered_at": "2026-12-26",
+    "question": "On ten years of sessions never used to design or evaluate them, does any v1 setup beat entering at a random minute of the same window with the same risk, goal, close-out and costs, and is its own average R positive after costs?\n",
+    "title": "Day-trade setups against random entry, 2016-01-04 to 2025-11-14"
+  },
+  "spec_changed_since_first_run": false,
+  "spec_sha256": "1382af272230d9748f36f229372cacd5c02fe613cece23392f3922ebdeac9e72",
+  "started_at": "2026-12-26T12:30:11.361713+00:00",
+  "status": "completed",
+  "study_id": "dt_setups_vs_random_entry_2016_2025",
+  "summaries": {
+    "orb": {
+      "avg_r": 0.0256,
+      "avg_r_ci95": [
+        -0.0202,
+        0.0721
+      ],
+      "baseline": 0.3333,
+      "baseline_kind": "breakeven_for_2R_goal",
+      "benchmark": {
+        "avg_difference": -0.0843,
+        "avg_r": 0.1099,
+        "difference_ci95": [
+          -0.1119,
+          -0.0571
+        ],
+        "kind": "matched_random_entry",
+        "matched": 9816,
+        "p_two_sided": 0.0004
+      },
+      "evidence_kind": "backtest",
+      "friction_per_share": 0.02,
+      "goal_rate": 0.2421,
+      "hit_rate": 0.4023,
+      "hit_rate_lower95": 0.3926,
+      "independent_sessions": 1454,
+      "minimum_detectable_difference": 0.0391,
+      "n": 9816,
+      "p_holm": 0.0012,
+      "sessions_seen": 1477,
+      "stock_days": 14770,
+      "total_r": 251.5,
+      "trigger_rate": 0.6646,
+      "validated": false,
+      "verdict": "not_supported",
+      "worst_streak": 41
+    },
+    "pd_reclaim": {
+      "avg_r": -0.0234,
+      "avg_r_ci95": [
+        -0.0733,
+        0.0263
+      ],
+      "baseline": 0.3333,
+      "baseline_kind": "breakeven_for_2R_goal",
+      "benchmark": {
+        "avg_difference": -0.1341,
+        "avg_r": 0.1107,
+        "difference_ci95": [
+          -0.1722,
+          -0.0958
+        ],
+        "kind": "matched_random_entry",
+        "matched": 5366,
+        "p_two_sided": 0.0004
+      },
+      "evidence_kind": "backtest",
+      "friction_per_share": 0.02,
+      "goal_rate": 0.2874,
+      "hit_rate": 0.4538,
+      "hit_rate_lower95": 0.4405,
+      "independent_sessions": 1240,
+      "minimum_detectable_difference": 0.0546,
+      "n": 5366,
+      "p_holm": 0.0012,
+      "sessions_seen": 1477,
+      "stock_days": 14770,
+      "total_r": -125.34,
+      "trigger_rate": 0.3633,
+      "validated": false,
+      "verdict": "not_supported",
+      "worst_streak": 16
+    },
+    "vwap_reclaim": {
+      "avg_r": 0.0015,
+      "avg_r_ci95": [
+        -0.0384,
+        0.0425
+      ],
+      "baseline": 0.3333,
+      "baseline_kind": "breakeven_for_2R_goal",
+      "benchmark": {
+        "avg_difference": 0.0081,
+        "avg_r": -0.0066,
+        "difference_ci95": [
+          -0.0216,
+          0.039
+        ],
+        "kind": "matched_random_entry",
+        "matched": 12517,
+        "p_two_sided": 0.5855
+      },
+      "evidence_kind": "backtest",
+      "friction_per_share": 0.02,
+      "goal_rate": 0.2105,
+      "hit_rate": 0.4031,
+      "hit_rate_lower95": 0.3946,
+      "independent_sessions": 1465,
+      "minimum_detectable_difference": 0.0433,
+      "n": 12517,
+      "p_holm": 0.5855,
+      "sessions_seen": 1477,
+      "stock_days": 14770,
+      "total_r": 18.96,
+      "trigger_rate": 0.8475,
+      "validated": false,
+      "verdict": "not_supported",
+      "worst_streak": 39
+    }
+  },
+  "title": "Day-trade setups against random entry, 2016-01-04 to 2025-11-14",
+  "trade_rows": {
+    "path": "/home/administrator/alpha-research/warehouse/intraday/runs/ir_20261226_e70cbc77.parquet",
+    "rows": 44310,
+    "sha256": "a393c0b0761a0650314f9239c73297612183ee90e87fbbcea78fa21b6700d8ba"
+  }
+}

@@ -24,6 +24,8 @@ from typing import Any
 import pandas as pd
 import yaml
 
+from app.market_data import intraday_bars as store
+from app.research.intraday import calendar as research_calendar
 from app.research.intraday import paths, quality, snapshot, studies
 
 KINDS = ("reproduction", "experiment")
@@ -126,6 +128,7 @@ def run(study_id: str, *, db_path: str | Path | None = None, alpha_db: str | Non
     started = datetime.now(timezone.utc).isoformat()
     t0 = time.monotonic()
     spec, spec_sha, m, result, error, status = None, None, None, None, None, "failed"
+    calendar_used = None
     code = snapshot.code_commit()
     try:
         spec, spec_sha = load_spec(study_id)
@@ -138,14 +141,25 @@ def run(study_id: str, *, db_path: str | Path | None = None, alpha_db: str | Non
             spec["method"]["bootstrap_reps"] = reps
         ds = spec["dataset"]
         daily = quality.daily_from_alpha_db(alpha_db) if alpha_db and Path(alpha_db).exists() else None
-        if ds.get("snapshot_id"):
-            m = snapshot.manifest(ds["snapshot_id"])
-        else:
-            m = snapshot.freeze(db_path or paths.bars_db(), ds["tickers"], str(ds["start"]), str(ds["end"]),
-                                feed=ds.get("feed", "sip"), daily=daily)
-        sid, feed = m["snapshot_id"], ds.get("feed", "sip")
-        result = studies.PROCEDURES[spec["method"]["procedure"]](
-            spec, lambda t: snapshot.to_sqlite({t: snapshot.load_ticker(sid, t, m=m)}, feed))
+        with research_calendar.research_calendar() as cal_info:
+            calendar_used = cal_info
+            # A window the calendar doesn't cover would silently lose sessions (the 2026-12-26 truncation).
+            if not research_calendar.covered(str(ds["start"]), str(ds["end"]), store.sessions()):
+                status = "refused"
+                raise SpecError(f"dataset {ds['start']}..{ds['end']} is outside the session calendar "
+                                f"({min(store.sessions())}..{max(store.sessions())})")
+            if ds.get("snapshot_id"):
+                m = snapshot.manifest(ds["snapshot_id"])
+            else:
+                m = snapshot.freeze(db_path or paths.bars_db(), ds["tickers"], str(ds["start"]), str(ds["end"]),
+                                    feed=ds.get("feed", "sip"), daily=daily)
+            sid, feed = m["snapshot_id"], ds.get("feed", "sip")
+            result = studies.PROCEDURES[spec["method"]["procedure"]](
+                spec, lambda t: snapshot.to_sqlite({t: snapshot.load_ticker(sid, t, m=m)}, feed))
+            covered_sessions = sorted({r["session"] for r in result.get("rows", [])})
+            result["coverage"] = {"first_session": covered_sessions[0] if covered_sessions else None,
+                                  "last_session": covered_sessions[-1] if covered_sessions else None,
+                                  "sessions": len(covered_sessions)}
         status = "completed"
     except Exception as exc:  # recorded, never silent
         error = f"{type(exc).__name__}: {exc}"
@@ -168,6 +182,7 @@ def run(study_id: str, *, db_path: str | Path | None = None, alpha_db: str | Non
         "question": spec.get("question") if spec else None, "status": status, "error": error,
         "spec_sha256": spec_sha, "spec": spec, "code": code,
         "snapshot": {k: m[k] for k in ("snapshot_id", "data_hash", "rows", "bytes", "dataset", "source")} if m else None,
+        "calendar": calendar_used,
         "quality": (m or {}).get("quality", {}).get("totals"),
         "holdout_access": bool(spec and str(spec["dataset"]["end"]) >= paths.HOLDOUT_FROM),
         "started_at": started, "finished_at": datetime.now(timezone.utc).isoformat(),
@@ -179,6 +194,7 @@ def run(study_id: str, *, db_path: str | Path | None = None, alpha_db: str | Non
     outcome = None
     if result:
         record["summaries"] = result["summaries"]
+        record["coverage"] = result.get("coverage")
         record["rules"] = result["rules"]
         if spec["kind"] == "reproduction":
             record["reproduction"] = studies.compare_reproduction(spec, result["summaries"])
@@ -197,3 +213,21 @@ def run(study_id: str, *, db_path: str | Path | None = None, alpha_db: str | Non
                       code["sha"], int(bool(code["dirty"])), int(record["holdout_access"]), started, record["finished_at"],
                       duration, peak, status, outcome, str(out), error))
     return record
+
+
+def annotate(run_id: str, note: str) -> dict:
+    """Append a dated note to a recorded run (results file and index). The recorded results are never edited."""
+    files = list(paths.RESULTS.glob(f"*/{run_id}.json"))
+    if len(files) != 1:
+        raise KeyError(run_id)
+    entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "note": note}
+    doc = json.loads(files[0].read_text())
+    doc.setdefault("annotations", []).append(entry)
+    _write_json(files[0], doc)
+    idx_path = paths.RESULTS / "index.json"
+    idx = json.loads(idx_path.read_text())
+    for r in idx:
+        if r["run_id"] == run_id:
+            r.setdefault("annotations", []).append(entry)
+    _write_json(idx_path, idx)
+    return entry
