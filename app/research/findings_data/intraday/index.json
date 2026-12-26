@@ -81,5 +81,16 @@
     "started_at": "2026-12-26T13:50:54.984444+00:00",
     "status": "failed",
     "study_id": "dt_setups_vs_random_entry_2016_2025"
+  },
+  {
+    "kind": "experiment",
+    "outcome": null,
+    "results": "app/research/findings_data/intraday/dt_setups_vs_random_entry_2016_2025_as_traded/ir_20261226_d8399ee1.json",
+    "run_id": "ir_20261226_d8399ee1",
+    "snapshot_id": "ib_sip_2016-01-04_2025-11-14_691618943ca7",
+    "spec_sha256": "69a5d13aa5aebc70e7b9e7d9b7c2e32cb900cd196da8b879294d453fd8962227",
+    "started_at": "2026-12-26T19:29:32+00:00",
+    "status": "incomplete",
+    "study_id": "dt_setups_vs_random_entry_2016_2025_as_traded"
   }
 ]

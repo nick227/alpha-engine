@@ -1,0 +1,24 @@
+{
+  "adjustments_id": "adj_2016-01-04_2025-11-14_37e35de27afc",
+  "code": {
+    "dirty": false,
+    "sha": "18138104b14719a8d8ea3710d458fa5e29462106"
+  },
+  "contract": "alpha-engine-intraday-run/v1",
+  "error": "Stopped by the owner before completion (development frozen 2026-12-26). No results were produced; the run is not to be restarted under the freeze.",
+  "finished_at": "2026-12-26T22:05:09.092897+00:00",
+  "kind": "experiment",
+  "measurements": {
+    "api_requests": 20,
+    "duration_s": 9337
+  },
+  "outcome": null,
+  "run_id": "ir_20261226_d8399ee1",
+  "snapshot": {
+    "snapshot_id": "ib_sip_2016-01-04_2025-11-14_691618943ca7"
+  },
+  "spec_sha256": "69a5d13aa5aebc70e7b9e7d9b7c2e32cb900cd196da8b879294d453fd8962227",
+  "started_at": "2026-12-26T19:29:32+00:00",
+  "status": "incomplete",
+  "study_id": "dt_setups_vs_random_entry_2016_2025_as_traded"
+}
