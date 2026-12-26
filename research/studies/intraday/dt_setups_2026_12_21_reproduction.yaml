@@ -1,0 +1,46 @@
+# REPRODUCTION, not a new experiment. Re-runs the 2026-12-21 day-trade setup study on reconstructed data.
+id: dt_setups_2026_12_21_reproduction
+kind: reproduction
+title: Reproduction of the 2026-12-21 day-trade setup study
+question: >
+  Do the three v1 day-trade setups, replayed on the same tickers and sessions with the same rules and friction,
+  give the per-setup trade counts and average R that the 2026-12-21 study reported?
+pre_registered_at: 2026-12-26
+reproduces:
+  study_date: 2026-12-21
+  source: >
+    Recorded in the project notes (v2-setup-edge-finding) and in AE_INVENTORY_AND_MORNING_PLAN.md A2. The original
+    script, bar snapshot and per-trade rows lived in a session scratchpad and were lost. The bars are reconstructed by
+    re-fetching the same Alpaca SIP history (adjustment=all); the replay is app.daytrade.evaluate.replay_ticker, the
+    code the study used (setup rules unchanged since dayplan/v1, PR #132).
+  expected:
+    orb:          {n: 1766, avg_r: -0.01}
+    pd_reclaim:   {n: 900,  avg_r: -0.04}
+    vwap_reclaim: {n: 2253, avg_r: 0.01}
+  also_reported:
+    orb_worst_losing_streak: 26
+  tolerance:
+    n_relative: 0.02        # vendor corrections to history can move a few triggers
+    avg_r_absolute: 0.01    # the original figures were reported to two decimals
+  not_reproducible:
+    - part: walk_forward_top3_vs_random_pick
+      reason: "The selection procedure ('publish what worked so far, top 3') was not recorded precisely enough to re-run."
+    - part: orb_in_play_gap_filter
+      reason: "The gap threshold that defined 'in play' was not recorded."
+holdout_access:
+  reason: >
+    The original study already read sessions after 2026-05-28. Reproducing it must read the same sessions; this run is
+    ledgered as holdout access and adds no new hypothesis.
+dataset:
+  tickers: [SPY, QQQ, IWM, NVDA, AMD, AAPL, MSFT, TSLA, META, AMZN]
+  start: 2025-11-17
+  end: 2026-12-18
+  feed: sip
+method:
+  procedure: setup_replay
+  setups: [orb, pd_reclaim, vwap_reclaim]
+  benchmark: {kind: matched_random_entry, draws: 20}
+  bootstrap_reps: 5000
+decision_rule: >
+  Reproduced when every expected figure is within tolerance. The benchmark comparison is reported for information;
+  it was not part of the original study and is not used to judge the reproduction.

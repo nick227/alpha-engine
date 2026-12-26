@@ -1,0 +1,32 @@
+# NEW EXPERIMENT. Pre-registered before any of this data was replayed.
+id: dt_setups_vs_random_entry_2016_2025
+kind: experiment
+title: Day-trade setups against random entry, 2016-01-04 to 2025-11-14
+question: >
+  On ten years of sessions never used to design or evaluate them, does any v1 setup beat entering at a random minute
+  of the same window with the same risk, goal, close-out and costs, and is its own average R positive after costs?
+pre_registered_at: 2026-12-26
+hypotheses:
+  - "orb: mean R − matched random-entry mean R > 0, and mean R > 0 after costs"
+  - "pd_reclaim: same"
+  - "vwap_reclaim: same"
+family: [orb, pd_reclaim, vwap_reclaim]     # Holm across these three; nothing else is tested in this study
+dataset:
+  tickers: [SPY, QQQ, IWM, NVDA, AMD, AAPL, MSFT, TSLA, META, AMZN]
+  start: 2016-01-04
+  end: 2025-11-14     # ends before the 2026-12-21 study's window and before the locked holdout
+  feed: sip
+method:
+  procedure: setup_replay
+  setups: [orb, pd_reclaim, vwap_reclaim]
+  benchmark: {kind: matched_random_entry, draws: 20}
+  bootstrap_reps: 5000
+decision_rule: >
+  The evaluator's fixed rule (app/research/intraday/evaluator.py): insufficient_sample if n < 30 or fewer than 15
+  independent sessions; supported only if the Holm-adjusted bootstrap p < 0.05 for a positive difference against
+  matched random entry AND the 95% session-block interval of the setup's own mean R is above zero; otherwise
+  not_supported. A supported backtest is still not validated: that needs a forward record (OUTPUTS.md §5).
+known_limitations:
+  - "Survivorship: the ten tickers were chosen in 2026; they are large, liquid survivors."
+  - "Costs: 2 cents a share round trip, flat; real slippage varies with volatility and size."
+  - "Bars are 1-minute; the order of high and low inside a minute is unknown (the replay assumes the worst case)."
