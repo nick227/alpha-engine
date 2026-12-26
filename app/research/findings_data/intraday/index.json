@@ -42,5 +42,16 @@
     "started_at": "2026-12-26T11:12:50.095506+00:00",
     "status": "completed",
     "study_id": "dt_setups_2026_12_21_reproduction"
+  },
+  {
+    "kind": "reproduction",
+    "outcome": "reproduced",
+    "results": "app/research/findings_data/intraday/dt_setups_2026_12_21_reproduction/ir_20261226_b4060c70.json",
+    "run_id": "ir_20261226_b4060c70",
+    "snapshot_id": "ib_sip_2025-11-17_2026-12-18_f9c34764dc6d",
+    "spec_sha256": "615db4e602c265996aa4822cfd0f8899107c6b2c7b6b02d548463fe9f231339f",
+    "started_at": "2026-12-26T11:49:02.750676+00:00",
+    "status": "completed",
+    "study_id": "dt_setups_2026_12_21_reproduction"
   }
 ]
