@@ -74,6 +74,8 @@ def main(argv: list[str] | None = None) -> int:
             v.get("requests", 0) for v in rec["per_ticker"].values())}, indent=2))
         return 0 if rec.get("state") in ("succeeded", "partial") else 1
     if a.cmd in ("quality", "snapshot"):
+        from app.research.intraday.calendar import research_calendar
+        _cal = research_calendar(); _cal.__enter__()  # pre-2020 sessions for research commands
         daily = quality.daily_from_alpha_db(a.alpha_db) if a.alpha_db else None
         if a.cmd == "quality":
             conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)

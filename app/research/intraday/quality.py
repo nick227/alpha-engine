@@ -85,11 +85,15 @@ def report(conn: sqlite3.Connection, tickers: Iterable[str], start: str, end: st
 
 
 def daily_from_alpha_db(path: str) -> DailyLookup:
-    """Daily high/low from Alpha Engine's price_bars (split-adjusted, like Alpaca adjustment=all)."""
+    """Daily high/low from Alpha Engine's price_bars (split-adjusted, like Alpaca adjustment=all). Each ticker's
+    bars are read once and kept (one query per ticker, not per session)."""
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    cache: dict[str, dict[str, tuple[float, float]]] = {}
 
     def lookup(ticker: str, session: str) -> tuple[float, float] | None:
-        row = conn.execute("SELECT high, low FROM price_bars WHERE tenant_id = 'default' AND ticker = ? AND timeframe = '1d' "
-                           "AND timestamp = ?", (ticker, f"{session}T00:00:00+00:00")).fetchone()
-        return (float(row[0]), float(row[1])) if row else None
+        if ticker not in cache:
+            rows = conn.execute("SELECT timestamp, high, low FROM price_bars WHERE tenant_id = 'default' AND ticker = ? "
+                                "AND timeframe = '1d' AND timestamp LIKE '____-__-__T00:00:00+00:00'", (ticker,))
+            cache[ticker] = {ts[:10]: (float(h), float(lo)) for ts, h, lo in rows}
+        return cache[ticker].get(session)
     return lookup

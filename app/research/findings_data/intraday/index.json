@@ -42,5 +42,55 @@
     "started_at": "2026-12-26T11:12:50.095506+00:00",
     "status": "completed",
     "study_id": "dt_setups_2026_12_21_reproduction"
+  },
+  {
+    "kind": "reproduction",
+    "outcome": "reproduced",
+    "results": "app/research/findings_data/intraday/dt_setups_2026_12_21_reproduction/ir_20261226_b4060c70.json",
+    "run_id": "ir_20261226_b4060c70",
+    "snapshot_id": "ib_sip_2025-11-17_2026-12-18_f9c34764dc6d",
+    "spec_sha256": "615db4e602c265996aa4822cfd0f8899107c6b2c7b6b02d548463fe9f231339f",
+    "started_at": "2026-12-26T11:49:02.750676+00:00",
+    "status": "completed",
+    "study_id": "dt_setups_2026_12_21_reproduction"
+  },
+  {
+    "annotations": [
+      {
+        "at": "2026-12-26T13:50:32+00:00",
+        "note": "Truncated: the session calendar in force (xnys_2020_2028_v1) started on 2020-01-02, so every 2016-2019 session was silently skipped. The results cover 2020-01-02..2025-11-14 only, not the pre-registered window. Defect fixed the same day (research calendar extension; out-of-calendar windows now refused); the unchanged spec was re-run in full."
+      }
+    ],
+    "kind": "experiment",
+    "outcome": "orb:not_supported,pd_reclaim:not_supported,vwap_reclaim:not_supported",
+    "results": "app/research/findings_data/intraday/dt_setups_vs_random_entry_2016_2025/ir_20261226_e70cbc77.json",
+    "run_id": "ir_20261226_e70cbc77",
+    "snapshot_id": "ib_sip_2016-01-04_2025-11-14_691618943ca7",
+    "spec_sha256": "1382af272230d9748f36f229372cacd5c02fe613cece23392f3922ebdeac9e72",
+    "started_at": "2026-12-26T12:30:11.361713+00:00",
+    "status": "completed",
+    "study_id": "dt_setups_vs_random_entry_2016_2025"
+  },
+  {
+    "kind": "experiment",
+    "outcome": null,
+    "results": "app/research/findings_data/intraday/dt_setups_vs_random_entry_2016_2025/ir_20261226_4e97b06f.json",
+    "run_id": "ir_20261226_4e97b06f",
+    "snapshot_id": "ib_sip_2016-01-04_2025-11-14_691618943ca7",
+    "spec_sha256": "1382af272230d9748f36f229372cacd5c02fe613cece23392f3922ebdeac9e72",
+    "started_at": "2026-12-26T13:50:54.984444+00:00",
+    "status": "failed",
+    "study_id": "dt_setups_vs_random_entry_2016_2025"
+  },
+  {
+    "kind": "experiment",
+    "outcome": null,
+    "results": "app/research/findings_data/intraday/dt_setups_vs_random_entry_2016_2025_as_traded/ir_20261226_d8399ee1.json",
+    "run_id": "ir_20261226_d8399ee1",
+    "snapshot_id": "ib_sip_2016-01-04_2025-11-14_691618943ca7",
+    "spec_sha256": "69a5d13aa5aebc70e7b9e7d9b7c2e32cb900cd196da8b879294d453fd8962227",
+    "started_at": "2026-12-26T19:29:32+00:00",
+    "status": "incomplete",
+    "study_id": "dt_setups_vs_random_entry_2016_2025_as_traded"
   }
 ]

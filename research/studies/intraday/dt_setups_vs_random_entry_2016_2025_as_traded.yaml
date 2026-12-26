@@ -1,0 +1,50 @@
+# NEW EXPERIMENT, version 2 of dt_setups_vs_random_entry_2016_2025. Registered 2026-12-26, before any as-traded replay.
+# Why a new version, not an edit:
+# - Version 1 replayed back-adjusted prices. The setup rules round levels to whole cents and charge 2 cents a share,
+#   so on adjusted history costs were overstated by the split factor (about 40x for NVDA in 2016, 20x for AMZN
+#   before 2022), and stops rounded onto entries (a division by zero on 2016 NVDA).
+# - Version 1's first run silently covered 2020-01-02..2025-11-14 only (a calendar defect, fixed). Its second run
+#   failed on the zero-risk stop. Both runs are kept.
+# Disclosure: version 1's truncated run (adjusted prices, 2020-2025) was seen before this version was written:
+# - all three setups not supported;
+# - orb and pd_reclaim below random entry.
+# The question, the family, the benchmark, the bootstrap and the decision rule are unchanged. Only the price basis
+# changes; it is fixed here before any as-traded result exists.
+id: dt_setups_vs_random_entry_2016_2025_as_traded
+kind: experiment
+amends: dt_setups_vs_random_entry_2016_2025
+title: Day-trade setups against random entry, 2016-01-04 to 2025-11-14, at as-traded prices
+question: >
+  On ten years of sessions never used to design the setups, does any v1 setup beat entering at a random minute of the
+  same window with the same risk, goal, close-out and costs, each session replayed at the prices traded that day, and
+  is its own average R positive after costs?
+pre_registered_at: 2026-12-26
+hypotheses:
+  - "orb: mean R − matched random-entry mean R > 0, and mean R > 0 after costs"
+  - "pd_reclaim: same"
+  - "vwap_reclaim: same"
+family: [orb, pd_reclaim, vwap_reclaim]
+dataset:
+  tickers: [SPY, QQQ, IWM, NVDA, AMD, AAPL, MSFT, TSLA, META, AMZN]
+  start: 2016-01-04
+  end: 2025-11-14
+  feed: sip
+method:
+  procedure: setup_replay
+  setups: [orb, pd_reclaim, vwap_reclaim]
+  price_basis: as_traded    # app/research/intraday/as_traded.py; factors = close(raw) / close(all), epoch-checked
+  benchmark: {kind: matched_random_entry, draws: 20}
+  bootstrap_reps: 5000
+decision_rule: >
+  Unchanged from version 1. The evaluator's fixed rule (app/research/intraday/evaluator.py):
+  - insufficient_sample if n < 30 or fewer than 15 independent sessions;
+  - supported only if the Holm-adjusted bootstrap p < 0.05 for a positive difference against matched random entry
+    AND the 95% session-block interval of the setup's own mean R is above zero;
+  - otherwise not_supported.
+  A supported backtest is still not validated: that needs a forward record (OUTPUTS.md §5).
+known_limitations:
+  - "Survivorship: the ten tickers were chosen in 2026; they are large, liquid survivors."
+  - "Costs: 2 cents a share round trip, flat, at as-traded prices; real slippage varies with volatility and size."
+  - "Bars are 1-minute; the order of high and low inside a minute is unknown (the replay assumes the worst case)."
+  - "Volume is left as adjusted; the setups use it only inside VWAP, where a constant factor cancels."
+  - "Analyst saw version 1's truncated adjusted-price results first (disclosed above)."

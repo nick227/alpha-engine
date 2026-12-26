@@ -112,7 +112,7 @@ by re-fetching the same SIP history, because the original snapshot was lost. Sna
 | Walk-forward "publish what worked" vs random pick | ≈ random | — | not reproducible: procedure not recorded |
 | orb "in play" gap filter | −0.04R | — | not reproducible: threshold not recorded |
 
-Three runs on the same snapshot gave identical summaries and identical per-trade checksums. One earlier run failed on
+Four runs on the same snapshot gave identical summaries and identical per-trade checksums. The canonical run is `ir_20261226_b4060c70`, the only one from a clean tree (commit ae4a093); the earlier three ran on a tree with uncommitted fixes and are kept as history. One earlier run failed on
 a date-parsing bug; it is kept in the index, and the bug was fixed with a regression test.
 
 **Added for information.** This was not part of the original study and doesn't affect the reproduction verdict.
@@ -142,4 +142,5 @@ The sessions predate the 12-21 window and the holdout. Results: see §10 once ru
 | Full archive (2016 →, 10 tickers) | ≈ 13.5M bars: about 3 GB in SQLite and about 300 MB as a snapshot. Ingestion about 25 minutes a ticker (request latency-bound, well under the rate limit) |
 | Reproduction run | 2 min, peak 455 MB (one ticker in memory at a time) |
 | Cloud cost | $0. Everything runs on the research machine; production computes nothing new in Phase 0 |
+| Production today (Railway, 12-19 → 12-26, quiet days) | alpha-engine ≈ 1.6 GB resident (peak 5.9 GB on 12-21 during a cutover deploy), 0.06 cores average. MySQL ≈ 1.8 GB; worker ≈ 0.3–0.5 GB; api ≈ 0.2–0.3 GB. Memory, not CPU, is the cost driver. Profiling AE's resident set (start-up pre-flight, cached frames) is the next cost step |
 | Production coverage (alpha-engine#150) | Per added stock: about 100k bars (≈22 MB) a year in the Railway volume; a first backfill of about 75 requests, then one a night |

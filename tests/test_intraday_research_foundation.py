@@ -1,4 +1,5 @@
 """Phase 0 intraday research foundation: quality, snapshots, evaluator, registry."""
+import dataclasses
 import json
 import math
 import sqlite3
@@ -237,3 +238,103 @@ def test_committed_specs_are_valid():
     assert specs
     for p in specs:
         registry.validate(yaml.safe_load(p.read_text()), p.stem)
+
+
+def test_every_committed_intraday_result_has_a_registered_spec_and_index_entry():
+    """CI gate: a findings file must come from the registry (a spec, a run id, an index row), never be hand-placed."""
+    import json as _json
+    from pathlib import Path as _Path
+    root = _Path(__file__).resolve().parents[1]
+    results = root / "app/research/findings_data/intraday"
+    specs = root / "research/studies/intraday"
+    index = _json.loads((results / "index.json").read_text())
+    indexed = {(r["study_id"], r["run_id"]) for r in index}
+    files = [p for p in results.glob("*/*.json")]
+    for p in files:
+        doc = _json.loads(p.read_text())
+        assert (specs / f"{p.parent.name}.yaml").exists(), f"{p} has no spec"
+        assert doc["run_id"] == p.stem and doc["study_id"] == p.parent.name, p
+        assert (p.parent.name, p.stem) in indexed, f"{p} is not in index.json"
+        assert doc.get("spec_sha256") and doc.get("code", {}).get("sha"), f"{p} lacks provenance"
+    assert len(files) == len(index), "index.json lists runs with no results file"
+
+
+def test_research_calendar_extends_before_the_contract_and_restores_it():
+    from app.market_data import intraday_bars as store
+    from app.research.intraday import calendar as rc
+    base = dict(store.sessions())
+    assert "2018-12-24" not in base
+    with rc.research_calendar() as info:
+        assert store.sessions()["2018-12-24"][1].endswith("18:00:00.000Z")  # early close
+        assert "2018-12-05" not in store.sessions()  # national day of mourning
+        assert info["first_session"] == "2016-01-04"
+        assert rc.covered("2016-01-04", "2025-11-14", store.sessions())
+    assert store.sessions() == base
+
+
+def test_research_calendar_file_declares_its_verification():
+    import json as _json
+    from app.research.intraday import calendar as rc
+    doc = _json.loads(rc.PATH.read_text())
+    assert doc["verified_against"]["exact_match"] is True and len(doc["sessions"]) == 1006
+
+
+def test_a_window_outside_the_calendar_is_refused_not_truncated(tmp_path, monkeypatch):
+    spec = _spec(id="early")
+    spec["dataset"]["start"], spec["dataset"]["end"] = "2012-01-03", "2012-02-01"
+    _write(spec)
+    rec = registry.run("early", db_path=tmp_path / "bars.db")
+    assert rec["status"] == "refused" and "outside the session calendar" in rec["error"]
+
+
+# ── as-traded price basis ─────────────────────────────────────────────────────
+def _scaled_db(tmp_path, name, scale):
+    """The fixture sessions with every price multiplied by `scale` (what adjusted bars of a split stock look like)."""
+    path = str(tmp_path / f"{name}.db")
+    conn = sqlite3.connect(path)
+    store.ensure_schema(conn)
+    for k, s in enumerate(SESSIONS):
+        bars = [dataclasses.replace(b, open=b.open * scale, high=b.high * scale, low=b.low * scale, close=b.close * scale,
+                                    vwap=b.vwap * scale) for b in _session_bars(s, 100 + k, drift=0.002)]
+        store.upsert(conn, "NVDA", "sip", bars, fetched_at=datetime.now(timezone.utc))
+    conn.commit()
+    return conn
+
+
+def test_as_traded_replay_of_adjusted_bars_equals_a_replay_of_the_traded_prices(tmp_path):
+    from app.daytrade import evaluate as daytrade_eval
+    from app.research.intraday import as_traded as AT
+    traded = daytrade_eval.replay_ticker(_scaled_db(tmp_path, "traded", 1.0), "NVDA", setups=("orb", "pd_reclaim"))
+    adjusted_conn = _scaled_db(tmp_path, "adjusted", 1 / 40)  # 40:1 of later splits, as Alpaca adjusts history
+    rows, info = AT.replay_ticker(adjusted_conn, "NVDA", {s: 40.0 for s in SESSIONS}, setups=("orb", "pd_reclaim"))
+    assert info["sessions_without_factor"] == 0
+    key = lambda r: (r["session"], r["setup"])
+    assert [(key(r), r["result"], r["r"]) for r in traded] == [(key(r), r["result"], r["r"]) for r in rows]
+    # Replayed on the adjusted prices directly, cent rounding and 2c costs distort R (or zero the risk).
+    naive = daytrade_eval.replay_ticker(adjusted_conn, "NVDA", setups=("orb",))
+    resolved = [r for r in traded if r["setup"] == "orb" and r["r"] is not None]
+    naive_resolved = [r for r in naive if r["r"] is not None]
+    assert resolved and [r["r"] for r in resolved] != [r["r"] for r in naive_resolved]
+
+
+def test_as_traded_skips_a_session_without_a_factor_and_scales_the_prior():
+    from app.daytrade import setups as S
+    from app.research.intraday import as_traded as AT
+    p = S.Prior(high=2.0, low=1.0, close=1.5, typical_range=0.5, typical_sessions=10)
+    assert AT.scale_prior(p, 10) == S.Prior(high=20.0, low=10.0, close=15.0, typical_range=5.0, typical_sessions=10)
+    assert AT.scale_prior(None, 10) is None
+
+
+def test_adjustment_factors_are_content_addressed_and_checked_against_the_snapshot(tmp_path):
+    from app.research.intraday import as_traded as AT
+    conn = _scaled_db(tmp_path, "adj", 1 / 40)
+    from app.daytrade import evaluate as daytrade_eval
+    closes = {s: S_close for s, S_close in ((s, S.regular(store.read_session(conn, "NVDA", s, "sip"),
+                                                                 daytrade_eval.clock_for(s))[-1]["close"]) for s in SESSIONS)}
+    fetch = lambda t, a, b, adj: {s: (c * 40 if adj == "raw" else c) for s, c in closes.items()}
+    m1, m2 = AT.freeze(["NVDA"], SESSIONS[0], SESSIONS[-1], fetch=fetch), AT.freeze(["NVDA"], SESSIONS[0], SESSIONS[-1], fetch=fetch)
+    assert m1["adjustments_id"] == m2["adjustments_id"] and m1["requests"] == 2
+    loaded = AT.load(m1["adjustments_id"])["NVDA"]
+    assert all(abs(f - 40) < 1e-9 for f, _ in loaded.values())
+    assert AT.epoch_check(conn, "NVDA", {s: v[1] for s, v in loaded.items()})["ok"]
+    assert not AT.epoch_check(conn, "NVDA", {s: v[1] * 1.02 for s, v in loaded.items()})["ok"]  # a different epoch

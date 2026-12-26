@@ -7,13 +7,19 @@ from typing import Any, Callable
 from app.daytrade import evaluate as daytrade_eval
 from app.daytrade import setups as S
 from app.market_data import intraday_bars as store
+from app.research.intraday import as_traded as AT
 from app.research.intraday import evaluator as EV
 
 
-def setup_replay(spec: dict, bars_for: Callable[[str], sqlite3.Connection]) -> dict[str, Any]:
+def setup_replay(spec: dict, bars_for: Callable[[str], sqlite3.Connection], *,
+                 adjustments: dict[str, dict[str, tuple[float, float]]] | None = None) -> dict[str, Any]:
     """Replays the day-trade setups chronologically (app.daytrade.evaluate.replay_ticker, unchanged), then
     evaluates each setup against the matched random-entry benchmark. `bars_for(ticker)` returns an intraday_bars
-    connection holding that ticker's frozen bars; one ticker is in memory at a time."""
+    connection holding that ticker's frozen bars; one ticker is in memory at a time.
+
+    method.price_basis: `adjusted` (default, as the 12-21 study ran) or `as_traded` (each session at the prices
+    traded that day; see as_traded.py). `as_traded` needs `adjustments` and refuses a ticker whose factors don't
+    share the snapshot's adjustment epoch."""
     ds, method = spec["dataset"], spec["method"]
     feed = ds.get("feed", "sip")
     setups = tuple(method["setups"])
@@ -21,13 +27,28 @@ def setup_replay(spec: dict, bars_for: Callable[[str], sqlite3.Connection]) -> d
     bench_cfg = method.get("benchmark") or {}
     draws = int(bench_cfg.get("draws", 20))
     use_bench = bench_cfg.get("kind") == "matched_random_entry"
+    as_traded_basis = method.get("price_basis", "adjusted") == "as_traded"
+    if as_traded_basis and adjustments is None:
+        raise ValueError("price_basis as_traded needs adjustment factors")
+    epoch: dict[str, dict] = {}
+    skipped: dict[str, int] = {}
     rows: list[dict] = []
     benchmark: dict[tuple, float] | None = {} if use_bench else None
     for t in ds["tickers"]:
         conn = bars_for(t)
         try:
-            mine = [r for r in daytrade_eval.replay_ticker(conn, t, feed=feed, setups=setups, until=ds["end"])
-                    if r["session"] >= ds["start"]]
+            if as_traded_basis:
+                adj = adjustments[t]
+                check = AT.epoch_check(conn, t, {d: v[1] for d, v in adj.items()}, feed)
+                epoch[t] = check
+                if not check["ok"]:
+                    raise RuntimeError(f"{t}: adjustment factors don't match the snapshot (median gap {check['median_gap']})")
+                replayed, info = AT.replay_ticker(conn, t, {d: v[0] for d, v in adj.items()}, feed=feed, setups=setups,
+                                                  until=ds["end"])
+                skipped[t] = info["sessions_without_factor"]
+            else:
+                replayed = daytrade_eval.replay_ticker(conn, t, feed=feed, setups=setups, until=ds["end"])
+            mine = [r for r in replayed if r["session"] >= ds["start"]]
             if use_bench:
                 cache = {}
                 for r in mine:
@@ -35,7 +56,8 @@ def setup_replay(spec: dict, bars_for: Callable[[str], sqlite3.Connection]) -> d
                         continue
                     if r["session"] not in cache:
                         clock = daytrade_eval.clock_for(r["session"])
-                        cache[r["session"]] = (S.regular(store.read_session(conn, t, r["session"], feed), clock), clock)
+                        rth = S.regular(store.read_session(conn, t, r["session"], feed), clock)
+                        cache[r["session"]] = (AT.scale_bars(rth, r["factor"]) if as_traded_basis else rth, clock)
                     rth, clock = cache[r["session"]]
                     benchmark[(t, r["session"], r["setup"])] = EV.random_entry_r(
                         rth, clock, r["setup"], r["entry"] - r["stop"], draws=draws,
@@ -49,6 +71,8 @@ def setup_replay(spec: dict, bars_for: Callable[[str], sqlite3.Connection]) -> d
     for s in summaries.values():
         s["minimum_detectable_difference"] = EV.minimum_detectable_effect(s)
     return {"summaries": summaries, "rows": rows,
+            "price_basis": {"basis": "as_traded" if as_traded_basis else "adjusted", "epoch_check": epoch or None,
+                            "sessions_without_factor": skipped or None},
             "rules": {"outcome": list(S.OUTCOME_RULES), "friction_per_share": S.FRICTION_PER_SHARE, "reward_r": S.REWARD_R,
                       "setup_version": S.VERSION, "verdict": EV.__doc__.split("Verdict (fixed before any run):")[1].split("A backtest")[0].strip()}}
 
