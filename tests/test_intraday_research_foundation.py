@@ -237,3 +237,22 @@ def test_committed_specs_are_valid():
     assert specs
     for p in specs:
         registry.validate(yaml.safe_load(p.read_text()), p.stem)
+
+
+def test_every_committed_intraday_result_has_a_registered_spec_and_index_entry():
+    """CI gate: a findings file must come from the registry (a spec, a run id, an index row), never be hand-placed."""
+    import json as _json
+    from pathlib import Path as _Path
+    root = _Path(__file__).resolve().parents[1]
+    results = root / "app/research/findings_data/intraday"
+    specs = root / "research/studies/intraday"
+    index = _json.loads((results / "index.json").read_text())
+    indexed = {(r["study_id"], r["run_id"]) for r in index}
+    files = [p for p in results.glob("*/*.json")]
+    for p in files:
+        doc = _json.loads(p.read_text())
+        assert (specs / f"{p.parent.name}.yaml").exists(), f"{p} has no spec"
+        assert doc["run_id"] == p.stem and doc["study_id"] == p.parent.name, p
+        assert (p.parent.name, p.stem) in indexed, f"{p} is not in index.json"
+        assert doc.get("spec_sha256") and doc.get("code", {}).get("sha"), f"{p} lacks provenance"
+    assert len(files) == len(index), "index.json lists runs with no results file"
