@@ -134,10 +134,11 @@ OUTPUTS: tuple[Output, ...] = (
     ),
     Output(
         "intraday_bars", "calculation", "session_calculation", "production", "One-minute bars (day-trading universe)",
-        "Full-market (SIP) 1-minute OHLCV with VWAP and trade count for the 10-ticker day-trading universe, "
-        "08:00-17:00 ET; 1-year backfill plus a nightly incremental.",
+        "Full-market (SIP) 1-minute OHLCV with VWAP and trade count for the 10-ticker day-trading universe plus "
+        "CadenceDesk users' requested stocks (capped, ALPHA_INTRADAY_COVERAGE_MAX), 08:00-17:00 ET; 1-year backfill "
+        "plus a nightly incremental.",
         "as_of_session", "intraday_bars", "bars = tickers x minutes inside 08:00-17:00 ET",
-        storage=("intraday_bars", "/data/intraday-bars-status.json"),
+        storage=("intraday_bars", "intraday_research_coverage", "/data/intraday-bars-status.json"),
         method="alpaca_bars_1min_v1",
         notes="Separate table: legacy price_bars rows with timeframe 1m are test fixtures. "
               "Feeds the day-trade plans, replays and outcomes (daytrade_*).",

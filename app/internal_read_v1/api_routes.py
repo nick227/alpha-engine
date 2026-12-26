@@ -1560,10 +1560,13 @@ async def market_data_coverage(request: Request) -> dict[str, Any]:
     key = os.environ.get('INTERNAL_READ_KEY', '').strip()
     if not key or not hmac.compare_digest(request.headers.get('x-internal-key', ''), key):
         raise HTTPException(status_code=401, detail='service key required')
-    from app.market_data.coverage import replace_coverage, normalize_symbols
+    from app.market_data.coverage import replace_coverage, replace_intraday_coverage, normalize_symbols
     try:
         payload = await request.json()
         symbols = normalize_symbols(payload.get('symbols'))
+        intraday = payload.get('intraday_symbols')
+        if intraday is not None:
+            normalize_symbols(intraday)  # validate before writing anything
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     import sqlite3
@@ -1573,10 +1576,11 @@ async def market_data_coverage(request: Request) -> dict[str, Any]:
         conn = sqlite3.connect(db_path, timeout=30)
         try:
             replace_coverage(conn, symbols)
+            return replace_intraday_coverage(conn, intraday) if intraday is not None else None
         finally:
             conn.close()
-    await run_in_threadpool(persist)
-    return {'symbols': symbols}
+    stored = await run_in_threadpool(persist)
+    return {'symbols': symbols, **({'intraday_symbols': stored} if stored is not None else {})}
 
 
 @router.get('/market-data/observations')
