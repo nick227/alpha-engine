@@ -186,6 +186,23 @@ def backfill(db_path: str, days: int, **kw) -> dict[str, Any]:
     return run(db_path, start_for=lambda _c, _t: start, now=now, trigger=kw.pop("trigger", "backfill"), **kw)
 
 
+NEW_SYMBOL_DAYS = int(os.environ.get("ALPHA_INTRADAY_NEW_SYMBOL_DAYS", "365"))
+
+
+def universe(db_path: str) -> list[str]:
+    """The day-trading universe, then CadenceDesk users' requested stocks (market_data.coverage, capped)."""
+    from app.market_data.coverage import intraday_coverage_symbols
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            extra = intraday_coverage_symbols(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        extra = []
+    return list(dict.fromkeys([*store.UNIVERSE, *extra]))
+
+
 def incremental(db_path: str, *, default_days: int = 7, **kw) -> dict[str, Any]:
     now = kw.pop("now", None) or datetime.now(timezone.utc)
     feed = kw.get("feed", FEED)
@@ -194,7 +211,9 @@ def incremental(db_path: str, *, default_days: int = 7, **kw) -> dict[str, Any]:
         last = store.last_ts(conn, ticker, feed)
         if last:
             return datetime.fromisoformat(last) + timedelta(minutes=1)
-        return (now - timedelta(days=default_days)).replace(hour=0, minute=0, second=0, microsecond=0)
+        # A stock with no bars yet: the core universe catches up a week; a newly requested stock gets a year.
+        days = default_days if ticker in store.UNIVERSE else NEW_SYMBOL_DAYS
+        return (now - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
 
     return run(db_path, start_for=start_for, now=now, trigger=kw.pop("trigger", "incremental"), **kw)
 
@@ -240,7 +259,7 @@ class IntradayBarsScheduler:
         while not self._stop.is_set():
             try:
                 if self._due(datetime.now(timezone.utc)):
-                    logger.info("intraday_bars incremental: %s", incremental(self.db_path, trigger="scheduler").get("state"))
+                    logger.info("intraday_bars incremental: %s", incremental(self.db_path, tickers=universe(self.db_path), trigger="scheduler").get("state"))
             except Exception as exc:
                 logger.error("intraday_bars scheduler error: %s", exc)
             self._stop.wait(300)
